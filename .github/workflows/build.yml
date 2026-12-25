@@ -90,8 +90,16 @@ jobs:
         run: |
           chmod +x android/gradlew
           cd android
-          ./gradlew :app:assembleDebug --no-daemon --max-workers=4 --stacktrace 2>&1 | tee /tmp/build_log.txt
-          exit ${PIPESTATUS[0]}
+          JFLAGS="-Dorg.gradle.internal.http.connectionTimeout=120000 -Dorg.gradle.internal.http.socketTimeout=120000"
+          ./gradlew :app:assembleDebug --no-daemon --max-workers=4 --stacktrace $JFLAGS 2>&1 | tee /tmp/build_log.txt
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            echo "First attempt failed rc=$rc, retrying once after 20s (auto-recover network blips)" | tee -a /tmp/build_log.txt
+            sleep 20
+            ./gradlew :app:assembleDebug --no-daemon --max-workers=4 --stacktrace $JFLAGS 2>&1 | tee -a /tmp/build_log.txt
+            rc=${PIPESTATUS[0]}
+          fi
+          exit $rc
 
       - name: Upload build log on failure
         if: failure()
