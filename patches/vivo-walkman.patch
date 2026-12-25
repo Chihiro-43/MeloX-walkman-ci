@@ -55,10 +55,10 @@ index a318123..08d4583 100644
  </manifest>
 diff --git a/android/app/src/main/kotlin/com/lladlam/melox/platform/widget/FullBleedWidgets.kt b/android/app/src/main/kotlin/com/lladlam/melox/platform/widget/FullBleedWidgets.kt
 new file mode 100644
-index 0000000..0660a24
+index 0000000..9c215bb
 --- /dev/null
 +++ b/android/app/src/main/kotlin/com/lladlam/melox/platform/widget/FullBleedWidgets.kt
-@@ -0,0 +1,534 @@
+@@ -0,0 +1,618 @@
 +package com.lladlam.melox.platform.widget
 +
 +import android.app.PendingIntent
@@ -67,6 +67,7 @@ index 0000000..0660a24
 +import android.content.ComponentName
 +import android.content.Context
 +import android.content.Intent
++import android.content.SharedPreferences
 +import android.graphics.Bitmap
 +import android.graphics.BitmapFactory
 +import android.graphics.Canvas
@@ -100,6 +101,7 @@ index 0000000..0660a24
 +import okhttp3.Request
 +import org.json.JSONObject
 +import java.io.File
++import java.security.MessageDigest
 +import java.util.concurrent.TimeUnit
 +import kotlin.coroutines.resume
 +import kotlin.math.min
@@ -135,8 +137,9 @@ index 0000000..0660a24
 +    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 +    private val renderMutex = Mutex()
 +    private val http = OkHttpClient.Builder()
-+        .connectTimeout(8, TimeUnit.SECONDS)
-+        .readTimeout(10, TimeUnit.SECONDS)
++        .connectTimeout(6, TimeUnit.SECONDS)
++        .readTimeout(8, TimeUnit.SECONDS)
++        .callTimeout(10, TimeUnit.SECONDS)
 +        .build()
 +    private val bitmapCache = object : LruCache<String, Bitmap>(6 * 1024 * 1024) {
 +        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
@@ -145,6 +148,12 @@ index 0000000..0660a24
 +    @Volatile private var connecting = false
 +    @Volatile private var listenerAdded = false
 +    private var pendingRunnable: Runnable? = null
++    private var playerRunnable1: Runnable? = null
++    private var playerRunnable2: Runnable? = null
++    @Volatile private var prefsListenerRegistered = false
++    private var prefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
++    private var prefsRunnable: Runnable? = null
++    @Volatile private var lastRenderedSig: String? = null
 +
 +    private data class Snap(
 +        val title: String,
@@ -176,12 +185,42 @@ index 0000000..0660a24
 +            pendingRunnable = r
 +            mainHandler.postDelayed(r, 150L)
 +        }
++        ensurePrefsListener(appContext)
 +        ensureListening(appContext)
++    }
++
++    private fun ensurePrefsListener(appContext: Context) {
++        synchronized(this) {
++            if (prefsListenerRegistered) return
++            runCatching {
++                val prefs = appContext.getSharedPreferences("melox_desktop_widgets", Context.MODE_PRIVATE)
++                val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
++                    if (key == "last_snap") {
++                        synchronized(this@FullBleedUpdater) {
++                            prefsRunnable?.let { mainHandler.removeCallbacks(it) }
++                            val r = Runnable { refreshLive(appContext) }
++                            prefsRunnable = r
++                            mainHandler.postDelayed(r, 120L)
++                        }
++                    }
++                }
++                prefs.registerOnSharedPreferenceChangeListener(listener)
++                prefsListener = listener
++                prefsListenerRegistered = true
++            }
++        }
 +    }
 +
 +    private fun ensureListening(appContext: Context) {
 +        synchronized(this) {
-+            if (controller != null || connecting) return
++            val existing = controller
++            if (existing != null && existing.isConnected) return
++            if (existing != null) {
++                runCatching { existing.release() }
++                controller = null
++                listenerAdded = false
++            }
++            if (connecting) return
 +            connecting = true
 +        }
 +        scope.launch {
@@ -204,6 +243,9 @@ index 0000000..0660a24
 +                            override fun onPlaybackStateChanged(playbackState: Int) {
 +                                schedulePlayerRender(appContext)
 +                            }
++                            override fun onMediaMetadataChanged(mediaMetadata: androidx.media3.common.MediaMetadata) {
++                                schedulePlayerRender(appContext)
++                            }
 +                        })
 +                    }
 +                }
@@ -213,17 +255,25 @@ index 0000000..0660a24
 +    }
 +
 +    private fun schedulePlayerRender(appContext: Context) {
-+        mainHandler.postDelayed({
-+            refreshLive(appContext)
-+        }, 140L)
-+        mainHandler.postDelayed({
-+            refreshLive(appContext)
-+        }, 650L)
++        synchronized(this) {
++            playerRunnable1?.let { mainHandler.removeCallbacks(it) }
++            playerRunnable2?.let { mainHandler.removeCallbacks(it) }
++            val r1 = Runnable { refreshLive(appContext) }
++            val r2 = Runnable { refreshLive(appContext) }
++            playerRunnable1 = r1
++            playerRunnable2 = r2
++            mainHandler.postDelayed(r1, 180L)
++            mainHandler.postDelayed(r2, 800L)
++        }
 +    }
 +
 +    private fun refreshLive(appContext: Context) {
 +        scope.launch {
 +            val fallback = readPrefsSnap(appContext)
++            if (fallback != null && fallback.optString("title").isNotBlank()) {
++                renderFromPrefsSuspend(appContext)
++                return@launch
++            }
 +            val existing = controller
 +            if (existing != null) {
 +                val snap = withContext(Dispatchers.Main.immediate) { snapshotOf(existing, fallback) }
@@ -302,7 +352,9 @@ index 0000000..0660a24
 +                val appContext = context.applicationContext
 +                val title = snap.title.ifBlank { "暂无播放" }
 +                val artist = snap.artist.ifBlank { "弥乐 MeloX" }
-+                val cover = if (snap.artwork.isNotBlank()) loadCover(appContext, snap.artwork, 480) else null
++                val sig = "$title|$artist|${snap.artwork}|${snap.playing}"
++                if (sig == lastRenderedSig) return@withLock
++                val cover = if (snap.artwork.isNotBlank()) loadCover(appContext, snap.artwork, 360) else null
 +                val placeholder = Bitmap.createBitmap(intArrayOf(0xFF3B3D4F.toInt()), 1, 1, Bitmap.Config.ARGB_8888).let {
 +                    Bitmap.createScaledBitmap(it, 480, 480, false)
 +                }
@@ -332,6 +384,9 @@ index 0000000..0660a24
 +                    } catch (t: Throwable) {
 +                        android.util.Log.w("MeloxFullBleed", "render failed for ${spec.cls.simpleName}", t)
 +                    }
++                }
++                if (cover != null || snap.artwork.isBlank()) {
++                    lastRenderedSig = sig
 +                }
 +            }
 +        }
@@ -540,16 +595,39 @@ index 0000000..0660a24
 +        return out
 +    }
 +
++    private fun md5Hex(s: String): String {
++        val b = MessageDigest.getInstance("MD5").digest(s.toByteArray(Charsets.UTF_8))
++        return b.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
++    }
++
 +    private fun loadCover(context: Context, url: String, targetPx: Int): Bitmap? {
 +        if (url.isBlank()) return null
 +        val key = "${targetPx}_$url"
 +        bitmapCache.get(key)?.let { return it }
++        // Share disk cache with WidgetRenderer (already fetched on track change).
++        val dir = File(context.cacheDir, "mw_covers")
++        val sharedFile = File(dir, md5Hex("360_$url") + ".jpg")
++        val ownFile = File(dir, md5Hex(key) + ".jpg")
++        for (f in listOf(sharedFile, ownFile)) {
++            if (f.exists()) {
++                val opts = BitmapFactory.Options().apply {
++                    inSampleSize = sampleSizeFromBounds(f.absolutePath, targetPx)
++                }
++                val raw = runCatching { BitmapFactory.decodeFile(f.absolutePath, opts) }.getOrNull()
++                if (raw != null) {
++                    val sq = centerCropSquare(raw, targetPx)
++                    bitmapCache.put(key, sq)
++                    return sq
++                }
++            }
++        }
 +        val fetched = runCatching {
 +            when {
 +                url.startsWith("http://") || url.startsWith("https://") -> {
 +                    http.newCall(Request.Builder().url(url).get().build()).execute().use { resp ->
 +                        if (!resp.isSuccessful) return@runCatching null
 +                        val bytes = resp.body?.bytes() ?: return@runCatching null
++                        runCatching { dir.mkdirs(); ownFile.writeBytes(bytes) }
 +                        decodeBytesSampled(bytes, targetPx)
 +                    }
 +                }
@@ -584,6 +662,12 @@ index 0000000..0660a24
 +            inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, targetPx)
 +        }
 +        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
++    }
++
++    private fun sampleSizeFromBounds(path: String, targetPx: Int): Int {
++        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
++        BitmapFactory.decodeFile(path, bounds)
++        return sampleSize(bounds.outWidth, bounds.outHeight, targetPx)
 +    }
 +
 +    private fun sampleSize(w: Int, h: Int, req: Int): Int {
