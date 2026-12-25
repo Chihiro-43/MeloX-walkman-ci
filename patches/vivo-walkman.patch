@@ -1,0 +1,37 @@
+--- a/android/app/src/main/kotlin/com/lladlam/melox/playback/MeloXPlaybackService.kt
++++ b/android/app/src/main/kotlin/com/lladlam/melox/playback/MeloXPlaybackService.kt
+@@ -101,6 +101,7 @@
+ import com.lladlam.melox.platform.xiaomi.MiuiStatusBarLyricBridge
+ import com.lladlam.melox.platform.vivo.VivoAtomicIslandBridge
+ import com.lladlam.melox.platform.vivo.VivoOriginOsLyricsBridge
++import com.lladlam.melox.platform.vivo.VivoWalkmanMetadataBridge
+ import com.lladlam.melox.ui.settings.MeloXSettingsPreferences
+ import com.lladlam.melox.ui.settings.MeloXSettingsRuntime
+ import com.lladlam.melox.ui.settings.MeloXSystemLyricTitleMode
+@@ -726,7 +727,7 @@
+ 
+ 
+         override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+-            if (updatingSystemLyricsMetadata) return
++            if (updatingSystemLyricsMetadata || VivoWalkmanMetadataBridge.updating) return
+             if (mixStartedAt == 0L && preparedMixSourceId != null) {
+                 val active = player
+                 val currentId = active?.currentMediaItem?.mediaId
+@@ -838,6 +839,9 @@
+             args: Bundle,
+         ): ListenableFuture<SessionResult> {
+             when (command.customAction) {
++                "vivomusicmix.media.action.PLAY_MODE" -> {
++                    return VivoWalkmanMetadataBridge.setLoopMode(player, args)
++                }
+                 ACTION_NOTIFICATION_LEFT -> {
+                     Log.i(TAG, "Notification left action from ${controller.packageName}")
+                     return handleNotificationAction(notificationLeftAction)
+@@ -1198,6 +1202,7 @@
+             .setSessionActivity(sessionActivity)
+             .setCallback(sessionCallback)
+             .build()
++        VivoWalkmanMetadataBridge.attach(this, active, mediaSession)
+         publishSystemFavoriteCustomActions()
+         refreshNotificationButtons()
+         MeloXSettingsPreferences.registerChangeListener(this, notificationPreferenceListener)
