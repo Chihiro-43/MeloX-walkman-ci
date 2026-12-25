@@ -55,10 +55,10 @@ index a318123..08d4583 100644
  </manifest>
 diff --git a/android/app/src/main/kotlin/com/lladlam/melox/platform/widget/FullBleedWidgets.kt b/android/app/src/main/kotlin/com/lladlam/melox/platform/widget/FullBleedWidgets.kt
 new file mode 100644
-index 0000000..7ec80d3
+index 0000000..59593f7
 --- /dev/null
 +++ b/android/app/src/main/kotlin/com/lladlam/melox/platform/widget/FullBleedWidgets.kt
-@@ -0,0 +1,454 @@
+@@ -0,0 +1,484 @@
 +package com.lladlam.melox.platform.widget
 +
 +import android.app.PendingIntent
@@ -307,7 +307,7 @@ index 0000000..7ec80d3
 +                    Bitmap.createScaledBitmap(it, 480, 480, false)
 +                }
 +                val src = cover ?: placeholder
-+                val playIcon = if (snap.playing) R.drawable.mw_ic_pause else R.drawable.mw_ic_play
++                val playIcon = if (snap.playing) R.drawable.mw_ic_pause_r else R.drawable.mw_ic_play_r
 +                val am = AppWidgetManager.getInstance(appContext)
 +                for (spec in specs) {
 +                    try {
@@ -319,11 +319,11 @@ index 0000000..7ec80d3
 +                            views.setTextViewText(R.id.mw_title, title)
 +                            views.setTextViewText(R.id.mw_artist, artist)
 +                            views.setTextColor(R.id.mw_title, cFg)
-+                            views.setTextColor(R.id.mw_artist, Color.argb(222, Color.red(cFg), Color.green(cFg), Color.blue(cFg)))
++                            views.setTextColor(R.id.mw_artist, Color.argb(175, Color.red(cFg), Color.green(cFg), Color.blue(cFg)))
 +                        }
 +                        views.setImageViewResource(R.id.mw_play, playIcon)
-+                        views.setImageViewResource(R.id.mw_prev, R.drawable.mw_ic_prev)
-+                        views.setImageViewResource(R.id.mw_next, R.drawable.mw_ic_next)
++                        views.setImageViewResource(R.id.mw_prev, R.drawable.mw_ic_prev_r)
++                        views.setImageViewResource(R.id.mw_next, R.drawable.mw_ic_next_r)
 +                        views.setInt(R.id.mw_prev, "setColorFilter", cFg)
 +                        views.setInt(R.id.mw_play, "setColorFilter", cFg)
 +                        views.setInt(R.id.mw_next, "setColorFilter", cFg)
@@ -422,32 +422,62 @@ index 0000000..7ec80d3
 +        return 0.2126f * lin(Color.red(c)) + 0.7152f * lin(Color.green(c)) + 0.0722f * lin(Color.blue(c))
 +    }
 +
++    private fun contrastRatio(a: Int, b: Int): Float {
++        val la = relativeLum(a)
++        val lb = relativeLum(b)
++        val hi = if (la > lb) la else lb
++        val lo = if (la > lb) lb else la
++        return (hi + 0.05f) / (lo + 0.05f)
++    }
++
 +    private fun computeFgColor(bgColor: Int, coverSq: Bitmap): Int {
-+        val lum = relativeLum(bgColor)
++        val lumBg = relativeLum(bgColor)
 +        val hsvBg = FloatArray(3)
 +        Color.RGBToHSV(Color.red(bgColor), Color.green(bgColor), Color.blue(bgColor), hsvBg)
-+        val small = Bitmap.createScaledBitmap(coverSq, 32, 32, true)
++        val small = Bitmap.createScaledBitmap(coverSq, 40, 40, true)
 +        var sumSin = 0.0; var sumCos = 0.0; var satSum = 0.0; var n = 0
 +        val hsv = FloatArray(3)
-+        for (y in 0 until 32) {
-+            for (x in 0 until 32) {
++        for (y in 0 until 40) {
++            for (x in 0 until 40) {
 +                val c = small.getPixel(x, y)
 +                Color.RGBToHSV(Color.red(c), Color.green(c), Color.blue(c), hsv)
-+                if (hsv[1] >= 0.22f && hsv[2] >= 0.22f) {
++                val s = hsv[1]; val v = hsv[2]
++                if (s >= 0.16f && v in 0.18f..0.88f) {
++                    val w = s.toDouble()
 +                    val rad = Math.toRadians(hsv[0].toDouble())
-+                    sumSin += Math.sin(rad); sumCos += Math.cos(rad); satSum += hsv[1]; n++
++                    sumSin += Math.sin(rad) * w; sumCos += Math.cos(rad) * w; satSum += s; n++
 +                }
 +            }
 +        }
-+        val hasAccent = n >= 14
-+        val hue = if (hasAccent) ((Math.toDegrees(Math.atan2(sumSin, sumCos)).toFloat() + 360f) % 360f) else hsvBg[0]
-+        if (lum < 0.38f) {
-+            val avgSat = if (hasAccent) (satSum / n).toFloat() else 0.10f
-+            val sat = if (hasAccent) (avgSat * 0.42f).coerceIn(0.05f, 0.30f) else 0.06f
-+            return Color.HSVToColor(floatArrayOf(hue, sat, 0.95f))
-+        } else {
-+            return Color.HSVToColor(floatArrayOf(hue, 0.08f, 0.13f))
++        val hasHue = n >= 20
++        val hue = if (hasHue) ((Math.toDegrees(Math.atan2(sumSin, sumCos)).toFloat() + 360f) % 360f) else hsvBg[0]
++        val avgSat = if (hasHue) (satSum / n).toFloat() else 0.0f
++
++        // Morandi recipe: muted saturation + mix neutral grey to kill neon/pastel brightness
++        fun mixGrey(rgb: Int, gr: Int, gg: Int, gb: Int, mix: Float): Int {
++            val r = (Color.red(rgb) * (1 - mix) + gr * mix).toInt().coerceIn(0, 255)
++            val g = (Color.green(rgb) * (1 - mix) + gg * mix).toInt().coerceIn(0, 255)
++            val b = (Color.blue(rgb) * (1 - mix) + gb * mix).toInt().coerceIn(0, 255)
++            return Color.rgb(r, g, b)
 +        }
++
++        val sLight = if (hasHue) (avgSat * 0.55f).coerceIn(0.16f, 0.28f) else 0.08f
++        if (lumBg < 0.28f) {
++            for (v in listOf(0.78f, 0.80f, 0.82f, 0.84f, 0.86f)) {
++                val base = Color.HSVToColor(floatArrayOf(hue, sLight, v))
++                val c = mixGrey(base, 142, 138, 133, 0.22f)
++                if (contrastRatio(c, bgColor) >= 3.3f) return c
++            }
++        }
++
++        val sDark = if (hasHue) (avgSat * 0.45f).coerceIn(0.12f, 0.22f) else 0.06f
++        for (v in listOf(0.30f, 0.27f, 0.25f, 0.22f, 0.19f)) {
++            val base = Color.HSVToColor(floatArrayOf(hue, sDark, v))
++            val c = mixGrey(base, 58, 55, 53, 0.22f)
++            if (contrastRatio(c, bgColor) >= 3.5f) return c
++        }
++        val fb = Color.HSVToColor(floatArrayOf(hue, sDark, 0.20f))
++        return mixGrey(fb, 58, 55, 53, 0.22f)
 +    }
 +
 +    private fun centerCropSquare(src: Bitmap, size: Int): Bitmap {
@@ -649,7 +679,7 @@ index 8c83b5c..33575dd 100644
  
 diff --git a/android/app/src/main/res/layout/mw_grad_pure.xml b/android/app/src/main/res/layout/mw_grad_pure.xml
 new file mode 100644
-index 0000000..6f154ec
+index 0000000..4dd86f2
 --- /dev/null
 +++ b/android/app/src/main/res/layout/mw_grad_pure.xml
 @@ -0,0 +1,20 @@
@@ -664,18 +694,18 @@ index 0000000..6f154ec
 +        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
 +            android:layout_marginTop="0dp" android:gravity="center_vertical" android:orientation="horizontal">
 +            <ImageView android:id="@+id/mw_prev" android:layout_width="30dp" android:layout_height="30dp"
-+                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_prev" android:contentDescription="Previous" />
-+            <ImageView android:id="@+id/mw_play" android:layout_width="38dp" android:layout_height="38dp"
-+                android:layout_marginStart="10dp" android:layout_marginEnd="10dp"
-+                android:padding="4dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_pause" android:contentDescription="PlayPause" />
++                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_prev_r" android:contentDescription="Previous" />
++            <ImageView android:id="@+id/mw_play" android:layout_width="40dp" android:layout_height="40dp"
++                android:layout_marginStart="8dp" android:layout_marginEnd="8dp"
++                android:padding="7dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_pause_r" android:contentDescription="PlayPause" />
 +            <ImageView android:id="@+id/mw_next" android:layout_width="30dp" android:layout_height="30dp"
-+                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_next" android:contentDescription="Next" />
++                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_next_r" android:contentDescription="Next" />
 +        </LinearLayout>
 +    </LinearLayout>
 +</FrameLayout>
 diff --git a/android/app/src/main/res/layout/mw_grad_text.xml b/android/app/src/main/res/layout/mw_grad_text.xml
 new file mode 100644
-index 0000000..2ccd1fe
+index 0000000..0fcdc5f
 --- /dev/null
 +++ b/android/app/src/main/res/layout/mw_grad_text.xml
 @@ -0,0 +1,28 @@
@@ -692,24 +722,24 @@ index 0000000..2ccd1fe
 +            android:textSize="16sp" android:textColor="#FFFFFF" android:gravity="center"
 +            android:maxLines="1" android:ellipsize="end" android:text="歌曲标题" />
 +        <TextView android:id="@+id/mw_artist" android:layout_width="match_parent" android:layout_height="wrap_content"
-+            android:fontFamily="sans-serif-medium" android:textStyle="bold"
-+            android:layout_marginTop="2dp" android:textSize="12sp" android:textColor="#D9FFFFFF" android:gravity="center"
++            android:fontFamily="sans-serif" android:textStyle="normal"
++            android:layout_marginTop="2dp" android:textSize="11.5sp" android:textColor="#B0FFFFFF" android:gravity="center"
 +            android:maxLines="1" android:ellipsize="end" android:text="歌手" />
 +        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
 +            android:layout_marginTop="10dp" android:gravity="center_vertical" android:orientation="horizontal">
 +            <ImageView android:id="@+id/mw_prev" android:layout_width="30dp" android:layout_height="30dp"
-+                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_prev" android:contentDescription="Previous" />
-+            <ImageView android:id="@+id/mw_play" android:layout_width="38dp" android:layout_height="38dp"
-+                android:layout_marginStart="10dp" android:layout_marginEnd="10dp"
-+                android:padding="4dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_pause" android:contentDescription="PlayPause" />
++                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_prev_r" android:contentDescription="Previous" />
++            <ImageView android:id="@+id/mw_play" android:layout_width="40dp" android:layout_height="40dp"
++                android:layout_marginStart="8dp" android:layout_marginEnd="8dp"
++                android:padding="7dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_pause_r" android:contentDescription="PlayPause" />
 +            <ImageView android:id="@+id/mw_next" android:layout_width="30dp" android:layout_height="30dp"
-+                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_next" android:contentDescription="Next" />
++                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_next_r" android:contentDescription="Next" />
 +        </LinearLayout>
 +    </LinearLayout>
 +</FrameLayout>
 diff --git a/android/app/src/main/res/layout/mw_raw_pure.xml b/android/app/src/main/res/layout/mw_raw_pure.xml
 new file mode 100644
-index 0000000..6f154ec
+index 0000000..4dd86f2
 --- /dev/null
 +++ b/android/app/src/main/res/layout/mw_raw_pure.xml
 @@ -0,0 +1,20 @@
@@ -724,18 +754,18 @@ index 0000000..6f154ec
 +        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
 +            android:layout_marginTop="0dp" android:gravity="center_vertical" android:orientation="horizontal">
 +            <ImageView android:id="@+id/mw_prev" android:layout_width="30dp" android:layout_height="30dp"
-+                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_prev" android:contentDescription="Previous" />
-+            <ImageView android:id="@+id/mw_play" android:layout_width="38dp" android:layout_height="38dp"
-+                android:layout_marginStart="10dp" android:layout_marginEnd="10dp"
-+                android:padding="4dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_pause" android:contentDescription="PlayPause" />
++                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_prev_r" android:contentDescription="Previous" />
++            <ImageView android:id="@+id/mw_play" android:layout_width="40dp" android:layout_height="40dp"
++                android:layout_marginStart="8dp" android:layout_marginEnd="8dp"
++                android:padding="7dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_pause_r" android:contentDescription="PlayPause" />
 +            <ImageView android:id="@+id/mw_next" android:layout_width="30dp" android:layout_height="30dp"
-+                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_next" android:contentDescription="Next" />
++                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_next_r" android:contentDescription="Next" />
 +        </LinearLayout>
 +    </LinearLayout>
 +</FrameLayout>
 diff --git a/android/app/src/main/res/layout/mw_raw_text.xml b/android/app/src/main/res/layout/mw_raw_text.xml
 new file mode 100644
-index 0000000..2ccd1fe
+index 0000000..0fcdc5f
 --- /dev/null
 +++ b/android/app/src/main/res/layout/mw_raw_text.xml
 @@ -0,0 +1,28 @@
@@ -752,18 +782,18 @@ index 0000000..2ccd1fe
 +            android:textSize="16sp" android:textColor="#FFFFFF" android:gravity="center"
 +            android:maxLines="1" android:ellipsize="end" android:text="歌曲标题" />
 +        <TextView android:id="@+id/mw_artist" android:layout_width="match_parent" android:layout_height="wrap_content"
-+            android:fontFamily="sans-serif-medium" android:textStyle="bold"
-+            android:layout_marginTop="2dp" android:textSize="12sp" android:textColor="#D9FFFFFF" android:gravity="center"
++            android:fontFamily="sans-serif" android:textStyle="normal"
++            android:layout_marginTop="2dp" android:textSize="11.5sp" android:textColor="#B0FFFFFF" android:gravity="center"
 +            android:maxLines="1" android:ellipsize="end" android:text="歌手" />
 +        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
 +            android:layout_marginTop="10dp" android:gravity="center_vertical" android:orientation="horizontal">
 +            <ImageView android:id="@+id/mw_prev" android:layout_width="30dp" android:layout_height="30dp"
-+                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_prev" android:contentDescription="Previous" />
-+            <ImageView android:id="@+id/mw_play" android:layout_width="38dp" android:layout_height="38dp"
-+                android:layout_marginStart="10dp" android:layout_marginEnd="10dp"
-+                android:padding="4dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_pause" android:contentDescription="PlayPause" />
++                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_prev_r" android:contentDescription="Previous" />
++            <ImageView android:id="@+id/mw_play" android:layout_width="40dp" android:layout_height="40dp"
++                android:layout_marginStart="8dp" android:layout_marginEnd="8dp"
++                android:padding="7dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_pause_r" android:contentDescription="PlayPause" />
 +            <ImageView android:id="@+id/mw_next" android:layout_width="30dp" android:layout_height="30dp"
-+                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_next" android:contentDescription="Next" />
++                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_next_r" android:contentDescription="Next" />
 +        </LinearLayout>
 +    </LinearLayout>
 +</FrameLayout>
