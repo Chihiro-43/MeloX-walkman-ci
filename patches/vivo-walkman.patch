@@ -170,3 +170,4 @@ index 8c83b5c..33575dd 100644
 +                if (declaredDur != null) setDurationMs(declaredDur)
              }
              .build()
+ 
