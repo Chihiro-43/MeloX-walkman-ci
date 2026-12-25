@@ -1,0 +1,99 @@
+diff --git a/android/app/src/main/kotlin/com/lladlam/melox/playback/MeloXPlaybackService.kt b/android/app/src/main/kotlin/com/lladlam/melox/playback/MeloXPlaybackService.kt
+index 7b6aa49..29cda5d 100644
+--- a/android/app/src/main/kotlin/com/lladlam/melox/playback/MeloXPlaybackService.kt
++++ b/android/app/src/main/kotlin/com/lladlam/melox/playback/MeloXPlaybackService.kt
+@@ -24,6 +24,7 @@ import androidx.media3.common.MediaItem
+ import androidx.media3.common.MediaMetadata
+ import androidx.media3.common.PlaybackException
+ import androidx.media3.common.Player
++import androidx.media3.common.Rating
+ import androidx.media3.common.TrackSelectionParameters
+ import androidx.media3.common.util.UnstableApi
+ import androidx.media3.datasource.DefaultDataSource
+@@ -829,6 +830,23 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
+             }
+         }
+ 
++        override fun onSetRating(
++            session: MediaSession,
++            controller: MediaSession.ControllerInfo,
++            mediaId: String,
++            rating: Rating,
++        ): ListenableFuture<SessionResult> {
++            return VivoWalkmanMetadataBridge.onHeartRating(this@MeloXPlaybackService, rating)
++        }
++
++        override fun onSetRating(
++            session: MediaSession,
++            controller: MediaSession.ControllerInfo,
++            rating: Rating,
++        ): ListenableFuture<SessionResult> {
++            return VivoWalkmanMetadataBridge.onHeartRating(this@MeloXPlaybackService, rating)
++        }
++
+         /**
+          * Handles favorite custom commands coming from external controllers.
+          * vivo 原子随身听 and other system music panels look for FAVORITE-family
+@@ -863,6 +881,9 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
+                     return dispatchSystemFavorite()
+                 }
+             }
++            if (controller.packageName == "com.vivo.musicwidgetmix") {
++                Log.i(TAG, "Walkman custom cmd action=${command.customAction} args=$args")
++            }
+             return super.onCustomCommand(session, controller, command, args)
+         }
+     }
+@@ -1203,11 +1224,11 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
+             sessionActivityIntent,
+             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+         )
+-        mediaSession = MediaSession.Builder(this, active)
++        mediaSession = MediaSession.Builder(this, VivoWalkmanMetadataBridge.wrapPlayer(active))
+             .setSessionActivity(sessionActivity)
+             .setCallback(sessionCallback)
+             .build()
+-        VivoWalkmanMetadataBridge.attach(this, active, mediaSession)
++        VivoWalkmanMetadataBridge.attach(this, active, mediaSession) { refreshNotificationButtons() }
+         publishSystemFavoriteCustomActions()
+         refreshNotificationButtons()
+         MeloXSettingsPreferences.registerChangeListener(this, notificationPreferenceListener)
+@@ -3132,7 +3153,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
+         appliedAudioFocusPolicy = managesAudioFocus
+         incoming.addListener(playerListener)
+         val session = mediaSession ?: error("MediaSession unavailable during AutoMix handoff")
+-        if (session.player !== incoming) session.setPlayer(incoming)
++        val walkmanSessionPlayer = VivoWalkmanMetadataBridge.wrapPlayer(incoming)
++        if (session.player !== walkmanSessionPlayer) session.setPlayer(walkmanSessionPlayer)
+         // Publish both deck references together. After this point cleanup must
+         // not throw, otherwise recovery could mistake the promoted deck for the
+         // standby player and stop the song that is already audible.
+@@ -3383,7 +3405,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
+         val session = mediaSession ?: return false
+         return runCatching {
+             mixSessionOnIncoming = true
+-            session.setPlayer(incoming)
++            session.setPlayer(VivoWalkmanMetadataBridge.wrapPlayer(incoming))
+             Log.i(TAG, "AutoMix next: session promoted early to ${preparedMixTargetId}")
+             true
+         }.getOrElse { error ->
+@@ -3408,8 +3430,8 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
+             analyzedMixPlan = null
+             val active = player
+             val incoming = incomingPlayer
+-            if (mixSessionOnIncoming && active != null && mediaSession?.player === incoming) {
+-                runCatching { mediaSession?.setPlayer(active) }
++            if (mixSessionOnIncoming && active != null && VivoWalkmanMetadataBridge.unwrapPlayer(mediaSession?.player) === incoming) {
++                runCatching { mediaSession?.setPlayer(VivoWalkmanMetadataBridge.wrapPlayer(active)) }
+                     .onFailure { Log.e(TAG, "AutoMix cancellation could not restore outgoing session", it) }
+             }
+             synchronized(autoMixStateLock) {
+@@ -3690,7 +3712,7 @@ class MeloXPlaybackService : MediaSessionService(), MeloXLanHost {
+                     R.drawable.ic_melox_notification_repeat_all to R.string.notification_mode_repeat_all
+             }
+             MeloXNotificationAction.Favorite ->
+-                if (active.currentMediaItem?.mediaMetadata?.extras?.getBoolean(PlaybackTrackIdentity.IsFavoriteExtra) == true) {
++                if (VivoWalkmanMetadataBridge.isLikedForItem(active.currentMediaItem)) {
+                     R.drawable.ic_melox_notification_favorite to R.string.notification_action_unfavorite
+                 } else {
+                     R.drawable.ic_melox_notification_favorite_outline to R.string.notification_action_favorite

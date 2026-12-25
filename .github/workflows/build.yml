@@ -39,6 +39,7 @@ jobs:
       - name: Reset tree to upstream 0.8.1 and apply walkman patch
         run: |
           cp patches/vivo-walkman.patch /tmp/vivo-walkman.patch
+          cp patches/walkman-heart.patch /tmp/walkman-heart.patch
           cp android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt /tmp/VivoWalkmanMetadataBridge.kt
           cp signing/walkman-keystore.b64 /tmp/walkman-keystore.b64
           cat b64shards/part_*.txt | base64 -d > /tmp/widgets_overlay_pkg.tar.gz
@@ -47,6 +48,7 @@ jobs:
           tar -xzf /tmp/upstream_081.tar.gz --strip-components=1 -C .
           cp /tmp/VivoWalkmanMetadataBridge.kt android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt
           git apply --verbose /tmp/vivo-walkman.patch
+          git apply --verbose /tmp/walkman-heart.patch
           tar -xzf /tmp/widgets_overlay_pkg.tar.gz -C android/app/src/main
           test -f android/app/src/main/kotlin/com/lladlam/melox/platform/widget/WidgetRenderer.kt
 
