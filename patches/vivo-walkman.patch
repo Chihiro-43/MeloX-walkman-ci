@@ -55,10 +55,10 @@ index a318123..08d4583 100644
  </manifest>
 diff --git a/android/app/src/main/kotlin/com/lladlam/melox/platform/widget/FullBleedWidgets.kt b/android/app/src/main/kotlin/com/lladlam/melox/platform/widget/FullBleedWidgets.kt
 new file mode 100644
-index 0000000..d3188f2
+index 0000000..7ec80d3
 --- /dev/null
 +++ b/android/app/src/main/kotlin/com/lladlam/melox/platform/widget/FullBleedWidgets.kt
-@@ -0,0 +1,416 @@
+@@ -0,0 +1,454 @@
 +package com.lladlam.melox.platform.widget
 +
 +import android.app.PendingIntent
@@ -92,13 +92,14 @@ index 0000000..d3188f2
 +import kotlinx.coroutines.SupervisorJob
 +import kotlinx.coroutines.launch
 +import kotlinx.coroutines.suspendCancellableCoroutine
++import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.sync.withLock
 +import kotlinx.coroutines.withContext
 +import kotlinx.coroutines.withTimeoutOrNull
 +import okhttp3.OkHttpClient
 +import okhttp3.Request
 +import org.json.JSONObject
 +import java.io.File
-+import java.security.MessageDigest
 +import java.util.concurrent.TimeUnit
 +import kotlin.coroutines.resume
 +import kotlin.math.min
@@ -132,6 +133,7 @@ index 0000000..d3188f2
 +object FullBleedUpdater {
 +    private val mainHandler = Handler(Looper.getMainLooper())
 +    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
++    private val renderMutex = Mutex()
 +    private val http = OkHttpClient.Builder()
 +        .connectTimeout(8, TimeUnit.SECONDS)
 +        .readTimeout(10, TimeUnit.SECONDS)
@@ -141,10 +143,17 @@ index 0000000..d3188f2
 +    }
 +    @Volatile private var controller: MediaController? = null
 +    @Volatile private var connecting = false
++    @Volatile private var listenerAdded = false
 +    private var pendingRunnable: Runnable? = null
-+    private var lastArtwork = ""
 +
-+    data class Spec(
++    private data class Snap(
++        val title: String,
++        val artist: String,
++        val artwork: String,
++        val playing: Boolean,
++    )
++
++    private data class Spec(
 +        val cls: Class<*>,
 +        val layout: Int,
 +        val useGrad: Boolean,
@@ -165,7 +174,7 @@ index 0000000..d3188f2
 +            pendingRunnable?.let { mainHandler.removeCallbacks(it) }
 +            val r = Runnable { refreshLive(appContext) }
 +            pendingRunnable = r
-+            mainHandler.postDelayed(r, 120L)
++            mainHandler.postDelayed(r, 150L)
 +        }
 +        ensureListening(appContext)
 +    }
@@ -183,41 +192,67 @@ index 0000000..d3188f2
 +            }
 +            if (c != null) {
 +                withContext(Dispatchers.Main.immediate) {
-+                    c.addListener(object : Player.Listener {
-+                        override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
-+                            schedulePlayerRender(appContext)
-+                        }
-+                        override fun onIsPlayingChanged(isPlaying: Boolean) {
-+                            schedulePlayerRender(appContext)
-+                        }
-+                        override fun onPlaybackStateChanged(playbackState: Int) {
-+                            schedulePlayerRender(appContext)
-+                        }
-+                    })
++                    if (!listenerAdded) {
++                        listenerAdded = true
++                        c.addListener(object : Player.Listener {
++                            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
++                                schedulePlayerRender(appContext)
++                            }
++                            override fun onIsPlayingChanged(isPlaying: Boolean) {
++                                schedulePlayerRender(appContext)
++                            }
++                            override fun onPlaybackStateChanged(playbackState: Int) {
++                                schedulePlayerRender(appContext)
++                            }
++                        })
++                    }
 +                }
-+                schedulePlayerRender(appContext)
++                refreshLive(appContext)
 +            }
 +        }
 +    }
 +
 +    private fun schedulePlayerRender(appContext: Context) {
 +        mainHandler.postDelayed({
-+            val c = controller
-+            if (c != null) renderFromPlayer(appContext, c) else refreshLive(appContext)
-+        }, 120L)
++            refreshLive(appContext)
++        }, 140L)
++        mainHandler.postDelayed({
++            refreshLive(appContext)
++        }, 650L)
 +    }
 +
 +    private fun refreshLive(appContext: Context) {
 +        scope.launch {
-+            val c = connectController(appContext)
-+            if (c != null) {
-+                withContext(Dispatchers.Main.immediate) {
-+                    renderFromPlayer(appContext, c)
-+                    c.release()
++            val fallback = readPrefsSnap(appContext)
++            val existing = controller
++            if (existing != null) {
++                val snap = withContext(Dispatchers.Main.immediate) { snapshotOf(existing, fallback) }
++                if (snap != null) renderAll(appContext, snap) else renderFromPrefsSuspend(appContext)
++            } else {
++                val c = connectController(appContext)
++                if (c != null) {
++                    val snap = withContext(Dispatchers.Main.immediate) {
++                        val s = snapshotOf(c, fallback)
++                        runCatching { c.release() }
++                        s
++                    }
++                    if (snap != null) renderAll(appContext, snap) else renderFromPrefsSuspend(appContext)
++                } else {
++                    renderFromPrefsSuspend(appContext)
 +                }
 +            }
 +        }
 +    }
++
++    private fun snapshotOf(p: Player, s: JSONObject?): Snap? = runCatching {
++        val md = p.currentMediaItem?.mediaMetadata
++        Snap(
++            title = md?.title?.toString().orEmpty().ifBlank { s?.optString("title").orEmpty() },
++            artist = md?.artist?.toString().orEmpty().ifBlank { s?.optString("artist").orEmpty() },
++            artwork = md?.artworkUri?.toString()?.takeIf { it.isNotBlank() } ?: s?.optString("artwork").orEmpty(),
++            playing = p.playWhenReady,
++        )
++    }.getOrNull()
 +
 +    private suspend fun connectController(context: Context): MediaController? {
 +        val future = MediaController.Builder(
@@ -247,54 +282,57 @@ index 0000000..d3188f2
 +        }.getOrNull()
 +
 +    private fun renderFromPrefs(context: Context) {
-+        val s = readPrefsSnap(context)
-+        val title = s?.optString("title").orEmpty().ifBlank { "暂无播放" }
-+        val artist = s?.optString("artist").orEmpty().ifBlank { "弥乐 MeloX" }
-+        val artwork = s?.optString("artwork").orEmpty()
-+        val playing = s?.optBoolean("playing", false) ?: false
-+        renderAll(context, title, artist, artwork, playing)
++        scope.launch { renderFromPrefsSuspend(context.applicationContext) }
 +    }
 +
-+    private fun renderFromPlayer(context: Context, p: Player) {
-+        val md = p.currentMediaItem?.mediaMetadata
++    private suspend fun renderFromPrefsSuspend(context: Context) {
 +        val s = readPrefsSnap(context)
-+        val title = md?.title?.toString().orEmpty().ifBlank { s?.optString("title").orEmpty().ifBlank { "暂无播放" } }
-+        val artist = md?.artist?.toString().orEmpty().ifBlank { s?.optString("artist").orEmpty().ifBlank { "弥乐 MeloX" } }
-+        val artwork = md?.artworkUri?.toString()?.takeIf { it.isNotBlank() } ?: s?.optString("artwork").orEmpty()
-+        renderAll(context, title, artist, artwork, p.playWhenReady)
++        val snap = Snap(
++            title = s?.optString("title").orEmpty().ifBlank { "暂无播放" },
++            artist = s?.optString("artist").orEmpty().ifBlank { "弥乐 MeloX" },
++            artwork = s?.optString("artwork").orEmpty(),
++            playing = s?.optBoolean("playing", false) ?: false,
++        )
++        renderAll(context, snap)
 +    }
 +
-+    private fun renderAll(context: Context, title: String, artist: String, artwork: String, isPlaying: Boolean) {
-+        val appContext = context.applicationContext
-+        val cover = if (artwork.isNotBlank()) loadCover(appContext, artwork, 480) else null
-+        val placeholder = Bitmap.createBitmap(intArrayOf(0xFF3B3D4F.toInt()), 1, 1, Bitmap.Config.ARGB_8888).let {
-+            Bitmap.createScaledBitmap(it, 480, 480, false)
-+        }
-+        val src = cover ?: placeholder
-+        val playIcon = if (isPlaying) R.drawable.mw_ic_pause else R.drawable.mw_ic_play
-+        val am = AppWidgetManager.getInstance(appContext)
-+        for (spec in specs) {
-+            try {
-+                val views = RemoteViews(appContext.packageName, spec.layout)
-+                val pair = buildFullBleedPair(src, spec.useGrad, spec.showText)
-+                views.setImageViewBitmap(R.id.mw_bg_full, pair.first)
-+                val cFg = pair.second
-+                if (spec.showText) {
-+                    views.setTextViewText(R.id.mw_title, title)
-+                    views.setTextViewText(R.id.mw_artist, artist)
-+                    views.setTextColor(R.id.mw_title, cFg)
-+                    views.setTextColor(R.id.mw_artist, Color.argb(222, Color.red(cFg), Color.green(cFg), Color.blue(cFg)))
++    private suspend fun renderAll(context: Context, snap: Snap) {
++        withContext(Dispatchers.IO) {
++            renderMutex.withLock {
++                val appContext = context.applicationContext
++                val title = snap.title.ifBlank { "暂无播放" }
++                val artist = snap.artist.ifBlank { "弥乐 MeloX" }
++                val cover = if (snap.artwork.isNotBlank()) loadCover(appContext, snap.artwork, 480) else null
++                val placeholder = Bitmap.createBitmap(intArrayOf(0xFF3B3D4F.toInt()), 1, 1, Bitmap.Config.ARGB_8888).let {
++                    Bitmap.createScaledBitmap(it, 480, 480, false)
 +                }
-+                views.setImageViewResource(R.id.mw_play, playIcon)
-+                views.setImageViewResource(R.id.mw_prev, R.drawable.mw_ic_prev)
-+                views.setImageViewResource(R.id.mw_next, R.drawable.mw_ic_next)
-+                views.setInt(R.id.mw_prev, "setColorFilter", cFg)
-+                views.setInt(R.id.mw_play, "setColorFilter", cFg)
-+                views.setInt(R.id.mw_next, "setColorFilter", cFg)
-+                bindClicks(appContext, views)
-+                am.updateAppWidget(ComponentName(appContext, spec.cls), views)
-+            } catch (t: Throwable) {
-+                android.util.Log.w("MeloxFullBleed", "render failed for ${spec.cls.simpleName}", t)
++                val src = cover ?: placeholder
++                val playIcon = if (snap.playing) R.drawable.mw_ic_pause else R.drawable.mw_ic_play
++                val am = AppWidgetManager.getInstance(appContext)
++                for (spec in specs) {
++                    try {
++                        val views = RemoteViews(appContext.packageName, spec.layout)
++                        val pair = buildFullBleedPair(src, spec.useGrad, spec.showText)
++                        views.setImageViewBitmap(R.id.mw_bg_full, pair.first)
++                        val cFg = pair.second
++                        if (spec.showText) {
++                            views.setTextViewText(R.id.mw_title, title)
++                            views.setTextViewText(R.id.mw_artist, artist)
++                            views.setTextColor(R.id.mw_title, cFg)
++                            views.setTextColor(R.id.mw_artist, Color.argb(222, Color.red(cFg), Color.green(cFg), Color.blue(cFg)))
++                        }
++                        views.setImageViewResource(R.id.mw_play, playIcon)
++                        views.setImageViewResource(R.id.mw_prev, R.drawable.mw_ic_prev)
++                        views.setImageViewResource(R.id.mw_next, R.drawable.mw_ic_next)
++                        views.setInt(R.id.mw_prev, "setColorFilter", cFg)
++                        views.setInt(R.id.mw_play, "setColorFilter", cFg)
++                        views.setInt(R.id.mw_next, "setColorFilter", cFg)
++                        bindClicks(appContext, views)
++                        am.updateAppWidget(ComponentName(appContext, spec.cls), views)
++                    } catch (t: Throwable) {
++                        android.util.Log.w("MeloxFullBleed", "render failed for ${spec.cls.simpleName}", t)
++                    }
++                }
 +            }
 +        }
 +    }
@@ -729,14 +767,26 @@ index 0000000..2ccd1fe
 +        </LinearLayout>
 +    </LinearLayout>
 +</FrameLayout>
+diff --git a/android/app/src/main/res/values/mw_fb_strings.xml b/android/app/src/main/res/values/mw_fb_strings.xml
+new file mode 100644
+index 0000000..34c5777
+--- /dev/null
++++ b/android/app/src/main/res/values/mw_fb_strings.xml
+@@ -0,0 +1,6 @@
++<resources>
++    <string name="mw_fb_raw_text_desc">原画满铺封面与加粗文字</string>
++    <string name="mw_fb_raw_pure_desc">原画满铺封面与简洁控制键</string>
++    <string name="mw_fb_grad_text_desc">主色渐变与加粗文字</string>
++    <string name="mw_fb_grad_pure_desc">主色微渐变与简洁控制键</string>
++</resources>
 diff --git a/android/app/src/main/res/xml/mw_grad_pure_info.xml b/android/app/src/main/res/xml/mw_grad_pure_info.xml
 new file mode 100644
-index 0000000..8d2ace2
+index 0000000..76bacce
 --- /dev/null
 +++ b/android/app/src/main/res/xml/mw_grad_pure_info.xml
 @@ -0,0 +1,13 @@
 +<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:description="主色微渐变与简洁控制键"
++    android:description="@string/mw_fb_grad_pure_desc"
 +    android:minWidth="110dp"
 +    android:minHeight="110dp"
 +    android:targetCellWidth="2"
@@ -750,12 +800,12 @@ index 0000000..8d2ace2
 +    android:widgetCategory="home_screen" />
 diff --git a/android/app/src/main/res/xml/mw_grad_text_info.xml b/android/app/src/main/res/xml/mw_grad_text_info.xml
 new file mode 100644
-index 0000000..8c09305
+index 0000000..ef9e714
 --- /dev/null
 +++ b/android/app/src/main/res/xml/mw_grad_text_info.xml
 @@ -0,0 +1,13 @@
 +<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:description="主色渐变与加粗文字"
++    android:description="@string/mw_fb_grad_text_desc"
 +    android:minWidth="110dp"
 +    android:minHeight="110dp"
 +    android:targetCellWidth="2"
@@ -769,12 +819,12 @@ index 0000000..8c09305
 +    android:widgetCategory="home_screen" />
 diff --git a/android/app/src/main/res/xml/mw_raw_pure_info.xml b/android/app/src/main/res/xml/mw_raw_pure_info.xml
 new file mode 100644
-index 0000000..4c3d42d
+index 0000000..8e1cf87
 --- /dev/null
 +++ b/android/app/src/main/res/xml/mw_raw_pure_info.xml
 @@ -0,0 +1,13 @@
 +<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:description="原画满铺封面与简洁控制键"
++    android:description="@string/mw_fb_raw_pure_desc"
 +    android:minWidth="110dp"
 +    android:minHeight="110dp"
 +    android:targetCellWidth="2"
@@ -788,12 +838,12 @@ index 0000000..4c3d42d
 +    android:widgetCategory="home_screen" />
 diff --git a/android/app/src/main/res/xml/mw_raw_text_info.xml b/android/app/src/main/res/xml/mw_raw_text_info.xml
 new file mode 100644
-index 0000000..976b34b
+index 0000000..0ebffb1
 --- /dev/null
 +++ b/android/app/src/main/res/xml/mw_raw_text_info.xml
 @@ -0,0 +1,13 @@
 +<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:description="原画满铺封面与加粗文字"
++    android:description="@string/mw_fb_raw_text_desc"
 +    android:minWidth="110dp"
 +    android:minHeight="110dp"
 +    android:targetCellWidth="2"
