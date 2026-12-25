@@ -55,10 +55,10 @@ index a318123..08d4583 100644
  </manifest>
 diff --git a/android/app/src/main/kotlin/com/lladlam/melox/platform/widget/FullBleedWidgets.kt b/android/app/src/main/kotlin/com/lladlam/melox/platform/widget/FullBleedWidgets.kt
 new file mode 100644
-index 0000000..ec8c09f
+index 0000000..0660a24
 --- /dev/null
 +++ b/android/app/src/main/kotlin/com/lladlam/melox/platform/widget/FullBleedWidgets.kt
-@@ -0,0 +1,503 @@
+@@ -0,0 +1,534 @@
 +package com.lladlam.melox.platform.widget
 +
 +import android.app.PendingIntent
@@ -434,69 +434,100 @@ index 0000000..ec8c09f
 +        val lumBg = relativeLum(bgColor)
 +        val hsvBg = FloatArray(3)
 +        Color.RGBToHSV(Color.red(bgColor), Color.green(bgColor), Color.blue(bgColor), hsvBg)
++
++        // Dominant chromatic hue from 36-bin histogram (needs >=10% colored pixels; B&W stays neutral)
 +        val small = Bitmap.createScaledBitmap(coverSq, 40, 40, true)
-+        var sumSin = 0.0; var sumCos = 0.0; var satSum = 0.0; var n = 0
++        val binW = DoubleArray(36)
++        val binN = IntArray(36)
 +        val hsv = FloatArray(3)
 +        for (y in 0 until 40) {
 +            for (x in 0 until 40) {
 +                val c = small.getPixel(x, y)
 +                Color.RGBToHSV(Color.red(c), Color.green(c), Color.blue(c), hsv)
 +                val s = hsv[1]; val v = hsv[2]
-+                if (s >= 0.16f && v in 0.18f..0.88f) {
-+                    val w = s.toDouble()
-+                    val rad = Math.toRadians(hsv[0].toDouble())
-+                    sumSin += Math.sin(rad) * w; sumCos += Math.cos(rad) * w; satSum += s; n++
++                if (s >= 0.22f && v in 0.15f..0.90f) {
++                    val b = (hsv[0] / 10f).toInt().coerceIn(0, 35)
++                    binW[b] += s.toDouble()
++                    binN[b]++
 +                }
 +            }
 +        }
-+        val hasHue = n >= 20
-+        val hue = if (hasHue) ((Math.toDegrees(Math.atan2(sumSin, sumCos)).toFloat() + 360f) % 360f) else hsvBg[0]
-+        val avgSat = if (hasHue) (satSum / n).toFloat() else 0.0f
++        var peakBin = 0; var peakScore = 0.0
++        for (b in 0 until 36) {
++            val prev = (b + 35) % 36
++            val next = (b + 1) % 36
++            val score = binW[prev] + binW[b] * 2.0 + binW[next]
++            if (score > peakScore) { peakScore = score; peakBin = b }
++        }
++        val peakHue = peakBin * 10f + 5f
++        var sumSin = 0.0; var sumCos = 0.0; var satSum = 0.0; var clusterN = 0
++        for (y in 0 until 40) {
++            for (x in 0 until 40) {
++                val c = small.getPixel(x, y)
++                Color.RGBToHSV(Color.red(c), Color.green(c), Color.blue(c), hsv)
++                val h = hsv[0]; val s = hsv[1]; val v = hsv[2]
++                var dh = kotlin.math.abs(h - peakHue) % 360f
++                if (dh > 180f) dh = 360f - dh
++                if (dh <= 25f && s >= 0.20f && v in 0.15f..0.90f) {
++                    val w = s.toDouble()
++                    val rad = Math.toRadians(h.toDouble())
++                    sumSin += Math.sin(rad) * w; sumCos += Math.cos(rad) * w; satSum += s; clusterN++
++                }
++            }
++        }
++        val hasDom = clusterN >= 160
++        val domHue = if (hasDom) ((Math.toDegrees(Math.atan2(sumSin, sumCos)).toFloat() + 360f) % 360f) else 35f
++        val domSat = if (hasDom) (satSum / clusterN).toFloat() else 0f
 +
-+        // Morandi recipe: muted saturation + mix neutral grey to kill neon/pastel brightness
-+        fun mixGrey(rgb: Int, gr: Int, gg: Int, gb: Int, mix: Float): Int {
-+            val r = (Color.red(rgb) * (1 - mix) + gr * mix).toInt().coerceIn(0, 255)
-+            val g = (Color.green(rgb) * (1 - mix) + gg * mix).toInt().coerceIn(0, 255)
-+            val b = (Color.blue(rgb) * (1 - mix) + gb * mix).toInt().coerceIn(0, 255)
++        fun blendToBg(rgb: Int, t: Float): Int {
++            val r = (Color.red(rgb) * (1f - t) + Color.red(bgColor) * t).toInt().coerceIn(0, 255)
++            val g = (Color.green(rgb) * (1f - t) + Color.green(bgColor) * t).toInt().coerceIn(0, 255)
++            val b = (Color.blue(rgb) * (1f - t) + Color.blue(bgColor) * t).toInt().coerceIn(0, 255)
 +            return Color.rgb(r, g, b)
 +        }
 +
-+        val sLight = if (hasHue) (avgSat * 0.55f).coerceIn(0.16f, 0.28f) else 0.08f
-+        val sDark = if (hasHue) (avgSat * 0.45f).coerceIn(0.12f, 0.22f) else 0.06f
-+
-+        if (lumBg < 0.16f) {
-+            val grid = listOf(
-+                floatArrayOf(0.78f, 0.22f), floatArrayOf(0.80f, 0.22f),
-+                floatArrayOf(0.82f, 0.22f), floatArrayOf(0.84f, 0.22f),
-+                floatArrayOf(0.86f, 0.20f), floatArrayOf(0.88f, 0.16f),
-+                floatArrayOf(0.90f, 0.14f),
-+            )
-+            var bestC = 0; var bestRatio = 0f
-+            for (vm in grid) {
-+                val base = Color.HSVToColor(floatArrayOf(hue, sLight, vm[0]))
-+                val c = mixGrey(base, 142, 138, 133, vm[1])
-+                val ratio = contrastRatio(c, bgColor)
-+                if (ratio > bestRatio) { bestRatio = ratio; bestC = c }
-+                if (ratio >= 3.4f) return c
-+            }
-+            if (bestC != 0) return bestC
++        val bgHue = hsvBg[0]; val bgSat = hsvBg[1]
++        val hueDist = kotlin.math.abs(((bgHue - domHue + 540f) % 360f) - 180f)
++        val effHue = when {
++            bgSat >= 0.12f && hasDom && hueDist < 35f -> bgHue * 0.7f + domHue * 0.3f
++            bgSat >= 0.12f -> bgHue
++            hasDom -> domHue
++            else -> 35f
 +        }
++        val chromatic = bgSat >= 0.10f || hasDom
++        val sRef = if (bgSat >= 0.10f) bgSat else if (hasDom) domSat else 0.04f
++        val sLight = if (chromatic) (sRef * 0.42f).coerceIn(0.08f, 0.18f) else 0.03f
++        val sDark = if (chromatic) (sRef * 0.40f).coerceIn(0.08f, 0.17f) else 0.035f
 +
-+        val darkGrid = listOf(
-+            floatArrayOf(0.30f, 0.22f), floatArrayOf(0.28f, 0.20f),
-+            floatArrayOf(0.26f, 0.20f), floatArrayOf(0.24f, 0.18f),
-+            floatArrayOf(0.22f, 0.18f), floatArrayOf(0.20f, 0.16f),
-+            floatArrayOf(0.18f, 0.16f), floatArrayOf(0.15f, 0.15f),
++        val lights = listOf(
++            floatArrayOf(0.70f, 0.16f), floatArrayOf(0.72f, 0.16f),
++            floatArrayOf(0.74f, 0.16f), floatArrayOf(0.76f, 0.16f),
++            floatArrayOf(0.80f, 0.10f), floatArrayOf(0.84f, 0.08f),
++            floatArrayOf(0.88f, 0.05f), floatArrayOf(0.91f, 0.04f),
 +        )
-+        var bestDarkC = 0; var bestDarkRatio = 0f
-+        for (vm in darkGrid) {
-+            val base = Color.HSVToColor(floatArrayOf(hue, sDark, vm[0]))
-+            val c = mixGrey(base, 58, 55, 53, vm[1])
-+            val ratio = contrastRatio(c, bgColor)
-+            if (ratio > bestDarkRatio) { bestDarkRatio = ratio; bestDarkC = c }
-+            if (ratio >= 3.5f) return c
++        val darks = listOf(
++            floatArrayOf(0.42f, 0.14f), floatArrayOf(0.45f, 0.14f),
++            floatArrayOf(0.48f, 0.14f), floatArrayOf(0.38f, 0.08f),
++            floatArrayOf(0.34f, 0.08f), floatArrayOf(0.30f, 0.06f),
++            floatArrayOf(0.26f, 0.06f), floatArrayOf(0.22f, 0.05f),
++            floatArrayOf(0.19f, 0.04f),
++        )
++        val lc = lights.map {
++            val c = blendToBg(Color.HSVToColor(floatArrayOf(effHue, sLight, it[0])), it[1])
++            Pair(contrastRatio(c, bgColor), c)
 +        }
-+        return if (bestDarkC != 0) bestDarkC else Color.rgb(46, 42, 44)
++        val dc = darks.map {
++            val c = blendToBg(Color.HSVToColor(floatArrayOf(effHue, sDark, it[0])), it[1])
++            Pair(contrastRatio(c, bgColor), c)
++        }
++        if (lumBg < 0.15f) {
++            for (p in lc) if (p.first >= 3.2f) return p.second
++            return lc.maxByOrNull { it.first }?.second ?: Color.rgb(168, 160, 158)
++        } else {
++            for (p in dc) if (p.first >= 3.3f) return p.second
++            for (p in lc) if (p.first >= 3.5f) return p.second
++            return (dc + lc).maxByOrNull { it.first }?.second ?: Color.rgb(48, 45, 46)
++        }
 +    }
 +
 +    private fun centerCropSquare(src: Bitmap, size: Int): Bitmap {
@@ -724,7 +755,7 @@ index 0000000..4dd86f2
 +</FrameLayout>
 diff --git a/android/app/src/main/res/layout/mw_grad_text.xml b/android/app/src/main/res/layout/mw_grad_text.xml
 new file mode 100644
-index 0000000..1e1af38
+index 0000000..f5674d8
 --- /dev/null
 +++ b/android/app/src/main/res/layout/mw_grad_text.xml
 @@ -0,0 +1,28 @@
@@ -738,11 +769,11 @@ index 0000000..1e1af38
 +        android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingBottom="7dp">
 +        <TextView android:id="@+id/mw_title" android:layout_width="match_parent" android:layout_height="wrap_content"
 +            android:fontFamily="sans-serif" android:letterSpacing="-0.02" android:textStyle="bold"
-+            android:textFontWeight="800" android:textSize="17sp" android:textColor="#FFFFFF" android:gravity="center"
++            android:textFontWeight="800" android:textSize="15sp" android:textColor="#FFFFFF" android:gravity="center"
 +            android:maxLines="1" android:ellipsize="end" android:text="歌曲标题" />
 +        <TextView android:id="@+id/mw_artist" android:layout_width="match_parent" android:layout_height="wrap_content"
 +            android:fontFamily="sans-serif" android:textStyle="normal"
-+            android:textFontWeight="500" android:layout_marginTop="2dp" android:textSize="11.5sp" android:textColor="#B0FFFFFF" android:gravity="center"
++            android:textFontWeight="500" android:layout_marginTop="2dp" android:textSize="10.5sp" android:textColor="#B0FFFFFF" android:gravity="center"
 +            android:maxLines="1" android:ellipsize="end" android:text="歌手" />
 +        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
 +            android:layout_marginTop="4dp" android:gravity="center_vertical" android:orientation="horizontal">
@@ -784,7 +815,7 @@ index 0000000..4dd86f2
 +</FrameLayout>
 diff --git a/android/app/src/main/res/layout/mw_raw_text.xml b/android/app/src/main/res/layout/mw_raw_text.xml
 new file mode 100644
-index 0000000..1e1af38
+index 0000000..f5674d8
 --- /dev/null
 +++ b/android/app/src/main/res/layout/mw_raw_text.xml
 @@ -0,0 +1,28 @@
@@ -798,11 +829,11 @@ index 0000000..1e1af38
 +        android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingBottom="7dp">
 +        <TextView android:id="@+id/mw_title" android:layout_width="match_parent" android:layout_height="wrap_content"
 +            android:fontFamily="sans-serif" android:letterSpacing="-0.02" android:textStyle="bold"
-+            android:textFontWeight="800" android:textSize="17sp" android:textColor="#FFFFFF" android:gravity="center"
++            android:textFontWeight="800" android:textSize="15sp" android:textColor="#FFFFFF" android:gravity="center"
 +            android:maxLines="1" android:ellipsize="end" android:text="歌曲标题" />
 +        <TextView android:id="@+id/mw_artist" android:layout_width="match_parent" android:layout_height="wrap_content"
 +            android:fontFamily="sans-serif" android:textStyle="normal"
-+            android:textFontWeight="500" android:layout_marginTop="2dp" android:textSize="11.5sp" android:textColor="#B0FFFFFF" android:gravity="center"
++            android:textFontWeight="500" android:layout_marginTop="2dp" android:textSize="10.5sp" android:textColor="#B0FFFFFF" android:gravity="center"
 +            android:maxLines="1" android:ellipsize="end" android:text="歌手" />
 +        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
 +            android:layout_marginTop="4dp" android:gravity="center_vertical" android:orientation="horizontal">
