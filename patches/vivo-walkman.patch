@@ -724,7 +724,7 @@ index 0000000..4dd86f2
 +</FrameLayout>
 diff --git a/android/app/src/main/res/layout/mw_grad_text.xml b/android/app/src/main/res/layout/mw_grad_text.xml
 new file mode 100644
-index 0000000..995a3f5
+index 0000000..1e1af38
 --- /dev/null
 +++ b/android/app/src/main/res/layout/mw_grad_text.xml
 @@ -0,0 +1,28 @@
@@ -735,14 +735,14 @@ index 0000000..995a3f5
 +        android:scaleType="centerCrop" android:src="@drawable/mw_placeholder_cover" android:contentDescription="@null" />
 +    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
 +        android:layout_gravity="bottom" android:orientation="vertical" android:gravity="center_horizontal"
-+        android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingBottom="9dp">
++        android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingBottom="7dp">
 +        <TextView android:id="@+id/mw_title" android:layout_width="match_parent" android:layout_height="wrap_content"
-+            android:fontFamily="sans-serif" android:letterSpacing="-0.01" android:textStyle="bold"
-+            android:textSize="16sp" android:textColor="#FFFFFF" android:gravity="center"
++            android:fontFamily="sans-serif" android:letterSpacing="-0.02" android:textStyle="bold"
++            android:textFontWeight="800" android:textSize="17sp" android:textColor="#FFFFFF" android:gravity="center"
 +            android:maxLines="1" android:ellipsize="end" android:text="歌曲标题" />
 +        <TextView android:id="@+id/mw_artist" android:layout_width="match_parent" android:layout_height="wrap_content"
 +            android:fontFamily="sans-serif" android:textStyle="normal"
-+            android:layout_marginTop="2dp" android:textSize="11.5sp" android:textColor="#B0FFFFFF" android:gravity="center"
++            android:textFontWeight="500" android:layout_marginTop="2dp" android:textSize="11.5sp" android:textColor="#B0FFFFFF" android:gravity="center"
 +            android:maxLines="1" android:ellipsize="end" android:text="歌手" />
 +        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
 +            android:layout_marginTop="4dp" android:gravity="center_vertical" android:orientation="horizontal">
@@ -784,7 +784,7 @@ index 0000000..4dd86f2
 +</FrameLayout>
 diff --git a/android/app/src/main/res/layout/mw_raw_text.xml b/android/app/src/main/res/layout/mw_raw_text.xml
 new file mode 100644
-index 0000000..995a3f5
+index 0000000..1e1af38
 --- /dev/null
 +++ b/android/app/src/main/res/layout/mw_raw_text.xml
 @@ -0,0 +1,28 @@
@@ -795,14 +795,14 @@ index 0000000..995a3f5
 +        android:scaleType="centerCrop" android:src="@drawable/mw_placeholder_cover" android:contentDescription="@null" />
 +    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
 +        android:layout_gravity="bottom" android:orientation="vertical" android:gravity="center_horizontal"
-+        android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingBottom="9dp">
++        android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingBottom="7dp">
 +        <TextView android:id="@+id/mw_title" android:layout_width="match_parent" android:layout_height="wrap_content"
-+            android:fontFamily="sans-serif" android:letterSpacing="-0.01" android:textStyle="bold"
-+            android:textSize="16sp" android:textColor="#FFFFFF" android:gravity="center"
++            android:fontFamily="sans-serif" android:letterSpacing="-0.02" android:textStyle="bold"
++            android:textFontWeight="800" android:textSize="17sp" android:textColor="#FFFFFF" android:gravity="center"
 +            android:maxLines="1" android:ellipsize="end" android:text="歌曲标题" />
 +        <TextView android:id="@+id/mw_artist" android:layout_width="match_parent" android:layout_height="wrap_content"
 +            android:fontFamily="sans-serif" android:textStyle="normal"
-+            android:layout_marginTop="2dp" android:textSize="11.5sp" android:textColor="#B0FFFFFF" android:gravity="center"
++            android:textFontWeight="500" android:layout_marginTop="2dp" android:textSize="11.5sp" android:textColor="#B0FFFFFF" android:gravity="center"
 +            android:maxLines="1" android:ellipsize="end" android:text="歌手" />
 +        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
 +            android:layout_marginTop="4dp" android:gravity="center_vertical" android:orientation="horizontal">
