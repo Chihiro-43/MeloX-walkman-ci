@@ -198,19 +198,26 @@ object VivoWalkmanMetadataBridge {
         val mediaId = item.mediaId
         if (mediaId.isBlank()) return
 
+        val metaDur = item.mediaMetadata.durationMs?.takeIf { it > 0L }
+        val durMs = metaDur ?: runCatching {
+            player.duration.takeIf { it > 0L && it != androidx.media3.common.C.TIME_UNSET } ?: 0L
+        }.getOrDefault(0L)
+        val lyricTitle = item.mediaMetadata.title?.toString().orEmpty()
+        val lyricArtist = item.mediaMetadata.artist?.toString().orEmpty()
+        val lyricAlbum = item.mediaMetadata.albumTitle?.toString().orEmpty()
+        val lyricArt = item.mediaMetadata.artworkUri?.toString()
+
         lyricJob = scope.launch {
             val doc = withContext(Dispatchers.IO) {
                 runCatching {
                     MeloXProviderLyricsLoader.load(
                         context = ctx,
                         mediaId = mediaId,
-                        title = item.mediaMetadata.title?.toString().orEmpty(),
-                        artist = item.mediaMetadata.artist?.toString().orEmpty(),
-                        album = item.mediaMetadata.albumTitle?.toString().orEmpty(),
-                        artworkUrl = item.mediaMetadata.artworkUri?.toString(),
-                        durationMs = item.mediaMetadata.durationMs?.takeIf { it > 0L }
-                            ?: player.duration.takeIf { it > 0L && it != androidx.media3.common.C.TIME_UNSET }
-                            ?: 0L,
+                        title = lyricTitle,
+                        artist = lyricArtist,
+                        album = lyricAlbum,
+                        artworkUrl = lyricArt,
+                        durationMs = durMs,
                         onUpgrade = null,
                     )
                 }.onFailure { Log.w(TAG, "Walkman lyric load threw", it) }.getOrNull()
