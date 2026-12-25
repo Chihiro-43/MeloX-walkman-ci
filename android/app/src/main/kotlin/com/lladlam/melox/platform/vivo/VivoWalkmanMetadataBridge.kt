@@ -332,7 +332,7 @@ object VivoWalkmanMetadataBridge {
         val identity = PlaybackTrackIdentity.fromMediaItem(item)
         if (identity == null) {
             Log.w(TAG, "Walkman heart ignored: unknown identity mediaId=${item.mediaId}")
-            return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
         val key = idKey(identity)
         val appCtx = context.applicationContext
@@ -399,7 +399,7 @@ object VivoWalkmanMetadataBridge {
             }
             scope.launch {
                 try {
-                    val liked = queryFavoriteState(appCtx, item, identity, forceReloadNetease)
+                    val liked = queryFavoriteState(ctx, item, identity, forceReloadNetease)
                     likedByKey[key] = liked
                     val cur = playerRef?.get()?.currentMediaItem
                     val curId = cur?.let { PlaybackTrackIdentity.fromMediaItem(it) }
@@ -505,10 +505,21 @@ object VivoWalkmanMetadataBridge {
                     val songId = identity.value.toLongOrNull() ?: return false
                     val session = NeteaseSessionStore.readCookie(ctx)
                     if (!NeteaseSessionStore.containsMusicU(session)) return false
-                    // NeteaseFavoriteSync handles dedupe/retry, offline outbox, and double-writes
-                    // both /api/song/like and the "我喜欢的音乐" playlist trackIds (imme:true).
-                    NeteaseFavoriteSync.submit(ctx, songId, target, queueOffline = true)
-                    true
+                    // submitAndWait awaits real write (retries + offline outbox + playlist trackIds double-write with imme:true).
+                    val res = withContext(Dispatchers.IO) {
+                        withTimeoutOrNull(25_000L) {
+                            NeteaseFavoriteSync.submitAndWait(ctx, songId, target, session)
+                        }
+                    }
+                    if (res == null) {
+                        Log.w(TAG, "Walkman Netease like write timed out song=$songId")
+                        false
+                    } else {
+                        if (res.isFailure) {
+                            Log.w(TAG, "Walkman Netease like write failed song=$songId", res.exceptionOrNull())
+                        }
+                        res.isSuccess
+                    }
                 }
                 else -> {
                     val registry = withContext(Dispatchers.IO) {
