@@ -1,5 +1,5 @@
 diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
-index a318123..6572ca0 100644
+index a318123..08d4583 100644
 --- a/android/app/src/main/AndroidManifest.xml
 +++ b/android/app/src/main/AndroidManifest.xml
 @@ -256,5 +256,50 @@
@@ -28,19 +28,19 @@ index a318123..6572ca0 100644
 +            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
 +            <meta-data android:name="android.appwidget.provider" android:resource="@xml/mw_recent_info" />
 +        </receiver>
-+        <receiver android:name=".platform.widget.RawTextWidgetProvider" android:exported="false" android:label="@string/mw_raw_text_label">
++        <receiver android:name=".platform.widget.RawTextWidgetProvider" android:exported="false" android:label="弥乐 · 原画带字">
 +            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
 +            <meta-data android:name="android.appwidget.provider" android:resource="@xml/mw_raw_text_info" />
 +        </receiver>
-+        <receiver android:name=".platform.widget.RawPureWidgetProvider" android:exported="false" android:label="@string/mw_raw_pure_label">
++        <receiver android:name=".platform.widget.RawPureWidgetProvider" android:exported="false" android:label="弥乐 · 原画纯键">
 +            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
 +            <meta-data android:name="android.appwidget.provider" android:resource="@xml/mw_raw_pure_info" />
 +        </receiver>
-+        <receiver android:name=".platform.widget.GradTextWidgetProvider" android:exported="false" android:label="@string/mw_grad_text_label">
++        <receiver android:name=".platform.widget.GradTextWidgetProvider" android:exported="false" android:label="弥乐 · 渐变带字">
 +            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
 +            <meta-data android:name="android.appwidget.provider" android:resource="@xml/mw_grad_text_info" />
 +        </receiver>
-+        <receiver android:name=".platform.widget.GradPureWidgetProvider" android:exported="false" android:label="@string/mw_grad_pure_label">
++        <receiver android:name=".platform.widget.GradPureWidgetProvider" android:exported="false" android:label="弥乐 · 渐变纯键">
 +            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
 +            <meta-data android:name="android.appwidget.provider" android:resource="@xml/mw_grad_pure_info" />
 +        </receiver>
@@ -53,6 +53,428 @@ index a318123..6572ca0 100644
 +            android:theme="@android:style/Theme.Material.NoActionBar" />
      </application>
  </manifest>
+diff --git a/android/app/src/main/kotlin/com/lladlam/melox/platform/widget/FullBleedWidgets.kt b/android/app/src/main/kotlin/com/lladlam/melox/platform/widget/FullBleedWidgets.kt
+new file mode 100644
+index 0000000..d3188f2
+--- /dev/null
++++ b/android/app/src/main/kotlin/com/lladlam/melox/platform/widget/FullBleedWidgets.kt
+@@ -0,0 +1,416 @@
++package com.lladlam.melox.platform.widget
++
++import android.app.PendingIntent
++import android.appwidget.AppWidgetManager
++import android.appwidget.AppWidgetProvider
++import android.content.ComponentName
++import android.content.Context
++import android.content.Intent
++import android.graphics.Bitmap
++import android.graphics.BitmapFactory
++import android.graphics.Canvas
++import android.graphics.Color
++import android.graphics.LinearGradient
++import android.graphics.Paint
++import android.graphics.Path
++import android.graphics.Rect
++import android.graphics.RectF
++import android.graphics.Shader
++import android.os.Handler
++import android.os.Looper
++import android.util.LruCache
++import android.widget.RemoteViews
++import androidx.core.content.ContextCompat
++import androidx.media3.common.Player
++import androidx.media3.session.MediaController
++import androidx.media3.session.SessionToken
++import com.lladlam.melox.R
++import com.lladlam.melox.playback.MeloXPlaybackService
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.suspendCancellableCoroutine
++import kotlinx.coroutines.withContext
++import kotlinx.coroutines.withTimeoutOrNull
++import okhttp3.OkHttpClient
++import okhttp3.Request
++import org.json.JSONObject
++import java.io.File
++import java.security.MessageDigest
++import java.util.concurrent.TimeUnit
++import kotlin.coroutines.resume
++import kotlin.math.min
++
++abstract class FullBleedWidgetProvider : AppWidgetProvider() {
++    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
++        FullBleedUpdater.requestRefresh(context)
++    }
++
++    override fun onEnabled(context: Context) {
++        super.onEnabled(context)
++        FullBleedUpdater.requestRefresh(context)
++    }
++
++    override fun onAppWidgetOptionsChanged(
++        context: Context,
++        appWidgetManager: AppWidgetManager,
++        appWidgetId: Int,
++        newOptions: android.os.Bundle,
++    ) {
++        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
++        FullBleedUpdater.requestRefresh(context)
++    }
++}
++
++class RawTextWidgetProvider : FullBleedWidgetProvider()
++class RawPureWidgetProvider : FullBleedWidgetProvider()
++class GradTextWidgetProvider : FullBleedWidgetProvider()
++class GradPureWidgetProvider : FullBleedWidgetProvider()
++
++object FullBleedUpdater {
++    private val mainHandler = Handler(Looper.getMainLooper())
++    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
++    private val http = OkHttpClient.Builder()
++        .connectTimeout(8, TimeUnit.SECONDS)
++        .readTimeout(10, TimeUnit.SECONDS)
++        .build()
++    private val bitmapCache = object : LruCache<String, Bitmap>(6 * 1024 * 1024) {
++        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
++    }
++    @Volatile private var controller: MediaController? = null
++    @Volatile private var connecting = false
++    private var pendingRunnable: Runnable? = null
++    private var lastArtwork = ""
++
++    data class Spec(
++        val cls: Class<*>,
++        val layout: Int,
++        val useGrad: Boolean,
++        val showText: Boolean,
++    )
++
++    private val specs = listOf(
++        Spec(RawTextWidgetProvider::class.java, R.layout.mw_raw_text, false, true),
++        Spec(RawPureWidgetProvider::class.java, R.layout.mw_raw_pure, false, false),
++        Spec(GradTextWidgetProvider::class.java, R.layout.mw_grad_text, true, true),
++        Spec(GradPureWidgetProvider::class.java, R.layout.mw_grad_pure, true, false),
++    )
++
++    fun requestRefresh(context: Context) {
++        val appContext = context.applicationContext
++        renderFromPrefs(appContext)
++        synchronized(this) {
++            pendingRunnable?.let { mainHandler.removeCallbacks(it) }
++            val r = Runnable { refreshLive(appContext) }
++            pendingRunnable = r
++            mainHandler.postDelayed(r, 120L)
++        }
++        ensureListening(appContext)
++    }
++
++    private fun ensureListening(appContext: Context) {
++        synchronized(this) {
++            if (controller != null || connecting) return
++            connecting = true
++        }
++        scope.launch {
++            val c = connectController(appContext)
++            synchronized(this@FullBleedUpdater) {
++                connecting = false
++                controller = c
++            }
++            if (c != null) {
++                withContext(Dispatchers.Main.immediate) {
++                    c.addListener(object : Player.Listener {
++                        override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
++                            schedulePlayerRender(appContext)
++                        }
++                        override fun onIsPlayingChanged(isPlaying: Boolean) {
++                            schedulePlayerRender(appContext)
++                        }
++                        override fun onPlaybackStateChanged(playbackState: Int) {
++                            schedulePlayerRender(appContext)
++                        }
++                    })
++                }
++                schedulePlayerRender(appContext)
++            }
++        }
++    }
++
++    private fun schedulePlayerRender(appContext: Context) {
++        mainHandler.postDelayed({
++            val c = controller
++            if (c != null) renderFromPlayer(appContext, c) else refreshLive(appContext)
++        }, 120L)
++    }
++
++    private fun refreshLive(appContext: Context) {
++        scope.launch {
++            val c = connectController(appContext)
++            if (c != null) {
++                withContext(Dispatchers.Main.immediate) {
++                    renderFromPlayer(appContext, c)
++                    c.release()
++                }
++            }
++        }
++    }
++
++    private suspend fun connectController(context: Context): MediaController? {
++        val future = MediaController.Builder(
++            context,
++            SessionToken(context, ComponentName(context, MeloXPlaybackService::class.java)),
++        ).buildAsync()
++        return withTimeoutOrNull(3500L) {
++            suspendCancellableCoroutine<MediaController?> { cont ->
++                future.addListener({
++                    if (cont.isActive) {
++                        runCatching { future.get() }
++                            .onSuccess { cont.resume(it) }
++                            .onFailure { cont.resume(null) }
++                    }
++                }, ContextCompat.getMainExecutor(context))
++            }
++        } ?: run {
++            runCatching { future.cancel(true) }
++            null
++        }
++    }
++
++    private fun readPrefsSnap(context: Context): JSONObject? =
++        runCatching {
++            JSONObject(context.getSharedPreferences("melox_desktop_widgets", Context.MODE_PRIVATE)
++                .getString("last_snap", "") ?: "")
++        }.getOrNull()
++
++    private fun renderFromPrefs(context: Context) {
++        val s = readPrefsSnap(context)
++        val title = s?.optString("title").orEmpty().ifBlank { "暂无播放" }
++        val artist = s?.optString("artist").orEmpty().ifBlank { "弥乐 MeloX" }
++        val artwork = s?.optString("artwork").orEmpty()
++        val playing = s?.optBoolean("playing", false) ?: false
++        renderAll(context, title, artist, artwork, playing)
++    }
++
++    private fun renderFromPlayer(context: Context, p: Player) {
++        val md = p.currentMediaItem?.mediaMetadata
++        val s = readPrefsSnap(context)
++        val title = md?.title?.toString().orEmpty().ifBlank { s?.optString("title").orEmpty().ifBlank { "暂无播放" } }
++        val artist = md?.artist?.toString().orEmpty().ifBlank { s?.optString("artist").orEmpty().ifBlank { "弥乐 MeloX" } }
++        val artwork = md?.artworkUri?.toString()?.takeIf { it.isNotBlank() } ?: s?.optString("artwork").orEmpty()
++        renderAll(context, title, artist, artwork, p.playWhenReady)
++    }
++
++    private fun renderAll(context: Context, title: String, artist: String, artwork: String, isPlaying: Boolean) {
++        val appContext = context.applicationContext
++        val cover = if (artwork.isNotBlank()) loadCover(appContext, artwork, 480) else null
++        val placeholder = Bitmap.createBitmap(intArrayOf(0xFF3B3D4F.toInt()), 1, 1, Bitmap.Config.ARGB_8888).let {
++            Bitmap.createScaledBitmap(it, 480, 480, false)
++        }
++        val src = cover ?: placeholder
++        val playIcon = if (isPlaying) R.drawable.mw_ic_pause else R.drawable.mw_ic_play
++        val am = AppWidgetManager.getInstance(appContext)
++        for (spec in specs) {
++            try {
++                val views = RemoteViews(appContext.packageName, spec.layout)
++                val pair = buildFullBleedPair(src, spec.useGrad, spec.showText)
++                views.setImageViewBitmap(R.id.mw_bg_full, pair.first)
++                val cFg = pair.second
++                if (spec.showText) {
++                    views.setTextViewText(R.id.mw_title, title)
++                    views.setTextViewText(R.id.mw_artist, artist)
++                    views.setTextColor(R.id.mw_title, cFg)
++                    views.setTextColor(R.id.mw_artist, Color.argb(222, Color.red(cFg), Color.green(cFg), Color.blue(cFg)))
++                }
++                views.setImageViewResource(R.id.mw_play, playIcon)
++                views.setImageViewResource(R.id.mw_prev, R.drawable.mw_ic_prev)
++                views.setImageViewResource(R.id.mw_next, R.drawable.mw_ic_next)
++                views.setInt(R.id.mw_prev, "setColorFilter", cFg)
++                views.setInt(R.id.mw_play, "setColorFilter", cFg)
++                views.setInt(R.id.mw_next, "setColorFilter", cFg)
++                bindClicks(appContext, views)
++                am.updateAppWidget(ComponentName(appContext, spec.cls), views)
++            } catch (t: Throwable) {
++                android.util.Log.w("MeloxFullBleed", "render failed for ${spec.cls.simpleName}", t)
++            }
++        }
++    }
++
++    private fun bindClicks(context: Context, views: RemoteViews) {
++        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
++        if (launch != null) {
++            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
++            views.setOnClickPendingIntent(
++                R.id.mw_bg_full,
++                PendingIntent.getActivity(context, 1101, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE),
++            )
++        }
++        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
++        views.setOnClickPendingIntent(R.id.mw_prev, PendingIntent.getBroadcast(
++            context, 1102,
++            Intent(context, WidgetActionReceiver::class.java).setAction(WidgetActionReceiver.ACTION_PREVIOUS).setPackage(context.packageName),
++            flags,
++        ))
++        views.setOnClickPendingIntent(R.id.mw_play, PendingIntent.getBroadcast(
++            context, 1103,
++            Intent(context, WidgetActionReceiver::class.java).setAction(WidgetActionReceiver.ACTION_TOGGLE).setPackage(context.packageName),
++            flags,
++        ))
++        views.setOnClickPendingIntent(R.id.mw_next, PendingIntent.getBroadcast(
++            context, 1104,
++            Intent(context, WidgetActionReceiver::class.java).setAction(WidgetActionReceiver.ACTION_NEXT).setPackage(context.packageName),
++            flags,
++        ))
++    }
++
++    private fun buildFullBleedPair(src: Bitmap, useGrad: Boolean, showText: Boolean): Pair<Bitmap, Int> {
++        val size = 480
++        val sq = centerCropSquare(src, size)
++        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
++        val canvas = Canvas(out)
++        val rectF = RectF(0f, 0f, size.toFloat(), size.toFloat())
++        val path = Path()
++        path.addRoundRect(rectF, 78f, 78f, Path.Direction.CW)
++        canvas.clipPath(path)
++        canvas.drawBitmap(sq, 0f, 0f, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
++
++        val cBg = computeBandColor(sq, 0.70f, 1.0f)
++        if (useGrad) {
++            val startFrac = if (showText) 0.26f else 0.56f
++            val midStop = if (showText) 0.44f else 0.62f
++            val topA = Color.argb(0, Color.red(cBg), Color.green(cBg), Color.blue(cBg))
++            val midA = Color.argb(if (showText) 150 else 112, Color.red(cBg), Color.green(cBg), Color.blue(cBg))
++            val endA = Color.argb(if (showText) 248 else 236, Color.red(cBg), Color.green(cBg), Color.blue(cBg))
++            val shader = LinearGradient(
++                0f, size * startFrac, 0f, size.toFloat(),
++                intArrayOf(topA, midA, endA),
++                floatArrayOf(0f, midStop, 1f),
++                Shader.TileMode.CLAMP,
++            )
++            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = shader }
++            canvas.drawRect(rectF, p)
++        }
++
++        val refColor = if (useGrad) cBg else computeBandColor(sq, 0.62f, 1.0f)
++        val cFg = computeFgColor(refColor, sq)
++        return Pair(out, cFg)
++    }
++
++    private fun computeBandColor(src: Bitmap, y0Frac: Float, y1Frac: Float): Int {
++        val w = 48
++        val h = 48
++        val small = Bitmap.createScaledBitmap(src, w, h, true)
++        val y0 = (h * y0Frac).toInt().coerceIn(0, h - 1)
++        val y1 = (h * y1Frac).toInt().coerceIn(y0 + 1, h)
++        var sr = 0L; var sg = 0L; var sb = 0L; var cnt = 0L
++        for (y in y0 until y1) {
++            for (x in 0 until w) {
++                val c = small.getPixel(x, y)
++                sr += (c shr 16) and 255; sg += (c shr 8) and 255; sb += c and 255; cnt++
++            }
++        }
++        if (cnt == 0L) return 0xFF1E1E24.toInt()
++        return Color.rgb((sr / cnt).toInt().coerceIn(0, 255), (sg / cnt).toInt().coerceIn(0, 255), (sb / cnt).toInt().coerceIn(0, 255))
++    }
++
++    private fun relativeLum(c: Int): Float {
++        fun lin(v: Int): Float {
++            val x = v / 255f
++            return if (x <= 0.03928f) x / 12.92f else Math.pow(((x + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
++        }
++        return 0.2126f * lin(Color.red(c)) + 0.7152f * lin(Color.green(c)) + 0.0722f * lin(Color.blue(c))
++    }
++
++    private fun computeFgColor(bgColor: Int, coverSq: Bitmap): Int {
++        val lum = relativeLum(bgColor)
++        val hsvBg = FloatArray(3)
++        Color.RGBToHSV(Color.red(bgColor), Color.green(bgColor), Color.blue(bgColor), hsvBg)
++        val small = Bitmap.createScaledBitmap(coverSq, 32, 32, true)
++        var sumSin = 0.0; var sumCos = 0.0; var satSum = 0.0; var n = 0
++        val hsv = FloatArray(3)
++        for (y in 0 until 32) {
++            for (x in 0 until 32) {
++                val c = small.getPixel(x, y)
++                Color.RGBToHSV(Color.red(c), Color.green(c), Color.blue(c), hsv)
++                if (hsv[1] >= 0.22f && hsv[2] >= 0.22f) {
++                    val rad = Math.toRadians(hsv[0].toDouble())
++                    sumSin += Math.sin(rad); sumCos += Math.cos(rad); satSum += hsv[1]; n++
++                }
++            }
++        }
++        val hasAccent = n >= 14
++        val hue = if (hasAccent) ((Math.toDegrees(Math.atan2(sumSin, sumCos)).toFloat() + 360f) % 360f) else hsvBg[0]
++        if (lum < 0.38f) {
++            val avgSat = if (hasAccent) (satSum / n).toFloat() else 0.10f
++            val sat = if (hasAccent) (avgSat * 0.42f).coerceIn(0.05f, 0.30f) else 0.06f
++            return Color.HSVToColor(floatArrayOf(hue, sat, 0.95f))
++        } else {
++            return Color.HSVToColor(floatArrayOf(hue, 0.08f, 0.13f))
++        }
++    }
++
++    private fun centerCropSquare(src: Bitmap, size: Int): Bitmap {
++        val side = min(src.width, src.height)
++        val x = (src.width - side) / 2
++        val y = (src.height - side) / 2
++        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
++        val canvas = Canvas(out)
++        canvas.drawBitmap(src, Rect(x, y, x + side, y + side), Rect(0, 0, size, size), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
++        return out
++    }
++
++    private fun loadCover(context: Context, url: String, targetPx: Int): Bitmap? {
++        if (url.isBlank()) return null
++        val key = "${targetPx}_$url"
++        bitmapCache.get(key)?.let { return it }
++        val fetched = runCatching {
++            when {
++                url.startsWith("http://") || url.startsWith("https://") -> {
++                    http.newCall(Request.Builder().url(url).get().build()).execute().use { resp ->
++                        if (!resp.isSuccessful) return@runCatching null
++                        val bytes = resp.body?.bytes() ?: return@runCatching null
++                        decodeBytesSampled(bytes, targetPx)
++                    }
++                }
++                url.startsWith("content://") || url.startsWith("android.resource://") -> {
++                    context.contentResolver.openInputStream(android.net.Uri.parse(url))?.use { stream ->
++                        val bytes = stream.readBytes()
++                        decodeBytesSampled(bytes, targetPx)
++                    }
++                }
++                url.startsWith("file://") || url.startsWith("/") -> {
++                    val path = if (url.startsWith("file://")) android.net.Uri.parse(url).path else url
++                    if (path != null) {
++                        val f = File(path)
++                        if (f.exists()) decodeBytesSampled(f.readBytes(), targetPx) else null
++                    } else null
++                }
++                else -> null
++            }
++        }.getOrNull()
++        if (fetched != null) {
++            val sq = centerCropSquare(fetched, targetPx)
++            bitmapCache.put(key, sq)
++            return sq
++        }
++        return null
++    }
++
++    private fun decodeBytesSampled(bytes: ByteArray, targetPx: Int): Bitmap? {
++        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
++        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
++        val opts = BitmapFactory.Options().apply {
++            inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, targetPx)
++        }
++        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
++    }
++
++    private fun sampleSize(w: Int, h: Int, req: Int): Int {
++        if (w <= 0 || h <= 0) return 1
++        var s = 1
++        while (w / (s * 2) >= req && h / (s * 2) >= req) s *= 2
++        return s.coerceAtLeast(1)
++    }
++}
 diff --git a/android/app/src/main/kotlin/com/lladlam/melox/playback/MeloXPlaybackQueueStore.kt b/android/app/src/main/kotlin/com/lladlam/melox/playback/MeloXPlaybackQueueStore.kt
 index a1535d7..e0f7a13 100644
 --- a/android/app/src/main/kotlin/com/lladlam/melox/playback/MeloXPlaybackQueueStore.kt
@@ -187,3 +609,199 @@ index 8c83b5c..33575dd 100644
              }
              .build()
  
+diff --git a/android/app/src/main/res/layout/mw_grad_pure.xml b/android/app/src/main/res/layout/mw_grad_pure.xml
+new file mode 100644
+index 0000000..6f154ec
+--- /dev/null
++++ b/android/app/src/main/res/layout/mw_grad_pure.xml
+@@ -0,0 +1,20 @@
++<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:id="@+id/mw_root" android:layout_width="match_parent" android:layout_height="match_parent"
++    android:background="@drawable/mw_bg_rounded" android:clipToOutline="true">
++    <ImageView android:id="@+id/mw_bg_full" android:layout_width="match_parent" android:layout_height="match_parent"
++        android:scaleType="centerCrop" android:src="@drawable/mw_placeholder_cover" android:contentDescription="@null" />
++    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
++        android:layout_gravity="bottom" android:orientation="vertical" android:gravity="center_horizontal"
++        android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingBottom="13dp">
++        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
++            android:layout_marginTop="0dp" android:gravity="center_vertical" android:orientation="horizontal">
++            <ImageView android:id="@+id/mw_prev" android:layout_width="30dp" android:layout_height="30dp"
++                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_prev" android:contentDescription="Previous" />
++            <ImageView android:id="@+id/mw_play" android:layout_width="38dp" android:layout_height="38dp"
++                android:layout_marginStart="10dp" android:layout_marginEnd="10dp"
++                android:padding="4dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_pause" android:contentDescription="PlayPause" />
++            <ImageView android:id="@+id/mw_next" android:layout_width="30dp" android:layout_height="30dp"
++                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_next" android:contentDescription="Next" />
++        </LinearLayout>
++    </LinearLayout>
++</FrameLayout>
+diff --git a/android/app/src/main/res/layout/mw_grad_text.xml b/android/app/src/main/res/layout/mw_grad_text.xml
+new file mode 100644
+index 0000000..2ccd1fe
+--- /dev/null
++++ b/android/app/src/main/res/layout/mw_grad_text.xml
+@@ -0,0 +1,28 @@
++<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:id="@+id/mw_root" android:layout_width="match_parent" android:layout_height="match_parent"
++    android:background="@drawable/mw_bg_rounded" android:clipToOutline="true">
++    <ImageView android:id="@+id/mw_bg_full" android:layout_width="match_parent" android:layout_height="match_parent"
++        android:scaleType="centerCrop" android:src="@drawable/mw_placeholder_cover" android:contentDescription="@null" />
++    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
++        android:layout_gravity="bottom" android:orientation="vertical" android:gravity="center_horizontal"
++        android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingBottom="13dp">
++        <TextView android:id="@+id/mw_title" android:layout_width="match_parent" android:layout_height="wrap_content"
++            android:fontFamily="sans-serif" android:letterSpacing="-0.01" android:textStyle="bold"
++            android:textSize="16sp" android:textColor="#FFFFFF" android:gravity="center"
++            android:maxLines="1" android:ellipsize="end" android:text="歌曲标题" />
++        <TextView android:id="@+id/mw_artist" android:layout_width="match_parent" android:layout_height="wrap_content"
++            android:fontFamily="sans-serif-medium" android:textStyle="bold"
++            android:layout_marginTop="2dp" android:textSize="12sp" android:textColor="#D9FFFFFF" android:gravity="center"
++            android:maxLines="1" android:ellipsize="end" android:text="歌手" />
++        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
++            android:layout_marginTop="10dp" android:gravity="center_vertical" android:orientation="horizontal">
++            <ImageView android:id="@+id/mw_prev" android:layout_width="30dp" android:layout_height="30dp"
++                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_prev" android:contentDescription="Previous" />
++            <ImageView android:id="@+id/mw_play" android:layout_width="38dp" android:layout_height="38dp"
++                android:layout_marginStart="10dp" android:layout_marginEnd="10dp"
++                android:padding="4dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_pause" android:contentDescription="PlayPause" />
++            <ImageView android:id="@+id/mw_next" android:layout_width="30dp" android:layout_height="30dp"
++                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_next" android:contentDescription="Next" />
++        </LinearLayout>
++    </LinearLayout>
++</FrameLayout>
+diff --git a/android/app/src/main/res/layout/mw_raw_pure.xml b/android/app/src/main/res/layout/mw_raw_pure.xml
+new file mode 100644
+index 0000000..6f154ec
+--- /dev/null
++++ b/android/app/src/main/res/layout/mw_raw_pure.xml
+@@ -0,0 +1,20 @@
++<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:id="@+id/mw_root" android:layout_width="match_parent" android:layout_height="match_parent"
++    android:background="@drawable/mw_bg_rounded" android:clipToOutline="true">
++    <ImageView android:id="@+id/mw_bg_full" android:layout_width="match_parent" android:layout_height="match_parent"
++        android:scaleType="centerCrop" android:src="@drawable/mw_placeholder_cover" android:contentDescription="@null" />
++    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
++        android:layout_gravity="bottom" android:orientation="vertical" android:gravity="center_horizontal"
++        android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingBottom="13dp">
++        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
++            android:layout_marginTop="0dp" android:gravity="center_vertical" android:orientation="horizontal">
++            <ImageView android:id="@+id/mw_prev" android:layout_width="30dp" android:layout_height="30dp"
++                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_prev" android:contentDescription="Previous" />
++            <ImageView android:id="@+id/mw_play" android:layout_width="38dp" android:layout_height="38dp"
++                android:layout_marginStart="10dp" android:layout_marginEnd="10dp"
++                android:padding="4dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_pause" android:contentDescription="PlayPause" />
++            <ImageView android:id="@+id/mw_next" android:layout_width="30dp" android:layout_height="30dp"
++                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_next" android:contentDescription="Next" />
++        </LinearLayout>
++    </LinearLayout>
++</FrameLayout>
+diff --git a/android/app/src/main/res/layout/mw_raw_text.xml b/android/app/src/main/res/layout/mw_raw_text.xml
+new file mode 100644
+index 0000000..2ccd1fe
+--- /dev/null
++++ b/android/app/src/main/res/layout/mw_raw_text.xml
+@@ -0,0 +1,28 @@
++<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:id="@+id/mw_root" android:layout_width="match_parent" android:layout_height="match_parent"
++    android:background="@drawable/mw_bg_rounded" android:clipToOutline="true">
++    <ImageView android:id="@+id/mw_bg_full" android:layout_width="match_parent" android:layout_height="match_parent"
++        android:scaleType="centerCrop" android:src="@drawable/mw_placeholder_cover" android:contentDescription="@null" />
++    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
++        android:layout_gravity="bottom" android:orientation="vertical" android:gravity="center_horizontal"
++        android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingBottom="13dp">
++        <TextView android:id="@+id/mw_title" android:layout_width="match_parent" android:layout_height="wrap_content"
++            android:fontFamily="sans-serif" android:letterSpacing="-0.01" android:textStyle="bold"
++            android:textSize="16sp" android:textColor="#FFFFFF" android:gravity="center"
++            android:maxLines="1" android:ellipsize="end" android:text="歌曲标题" />
++        <TextView android:id="@+id/mw_artist" android:layout_width="match_parent" android:layout_height="wrap_content"
++            android:fontFamily="sans-serif-medium" android:textStyle="bold"
++            android:layout_marginTop="2dp" android:textSize="12sp" android:textColor="#D9FFFFFF" android:gravity="center"
++            android:maxLines="1" android:ellipsize="end" android:text="歌手" />
++        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
++            android:layout_marginTop="10dp" android:gravity="center_vertical" android:orientation="horizontal">
++            <ImageView android:id="@+id/mw_prev" android:layout_width="30dp" android:layout_height="30dp"
++                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_prev" android:contentDescription="Previous" />
++            <ImageView android:id="@+id/mw_play" android:layout_width="38dp" android:layout_height="38dp"
++                android:layout_marginStart="10dp" android:layout_marginEnd="10dp"
++                android:padding="4dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_pause" android:contentDescription="PlayPause" />
++            <ImageView android:id="@+id/mw_next" android:layout_width="30dp" android:layout_height="30dp"
++                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_next" android:contentDescription="Next" />
++        </LinearLayout>
++    </LinearLayout>
++</FrameLayout>
+diff --git a/android/app/src/main/res/xml/mw_grad_pure_info.xml b/android/app/src/main/res/xml/mw_grad_pure_info.xml
+new file mode 100644
+index 0000000..8d2ace2
+--- /dev/null
++++ b/android/app/src/main/res/xml/mw_grad_pure_info.xml
+@@ -0,0 +1,13 @@
++<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
++    android:description="主色微渐变与简洁控制键"
++    android:minWidth="110dp"
++    android:minHeight="110dp"
++    android:targetCellWidth="2"
++    android:targetCellHeight="2"
++    android:minResizeWidth="110dp"
++    android:minResizeHeight="110dp"
++    android:updatePeriodMillis="0"
++    android:initialLayout="@layout/mw_grad_pure"
++    android:previewLayout="@layout/mw_grad_pure"
++    android:resizeMode="none"
++    android:widgetCategory="home_screen" />
+diff --git a/android/app/src/main/res/xml/mw_grad_text_info.xml b/android/app/src/main/res/xml/mw_grad_text_info.xml
+new file mode 100644
+index 0000000..8c09305
+--- /dev/null
++++ b/android/app/src/main/res/xml/mw_grad_text_info.xml
+@@ -0,0 +1,13 @@
++<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
++    android:description="主色渐变与加粗文字"
++    android:minWidth="110dp"
++    android:minHeight="110dp"
++    android:targetCellWidth="2"
++    android:targetCellHeight="2"
++    android:minResizeWidth="110dp"
++    android:minResizeHeight="110dp"
++    android:updatePeriodMillis="0"
++    android:initialLayout="@layout/mw_grad_text"
++    android:previewLayout="@layout/mw_grad_text"
++    android:resizeMode="none"
++    android:widgetCategory="home_screen" />
+diff --git a/android/app/src/main/res/xml/mw_raw_pure_info.xml b/android/app/src/main/res/xml/mw_raw_pure_info.xml
+new file mode 100644
+index 0000000..4c3d42d
+--- /dev/null
++++ b/android/app/src/main/res/xml/mw_raw_pure_info.xml
+@@ -0,0 +1,13 @@
++<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
++    android:description="原画满铺封面与简洁控制键"
++    android:minWidth="110dp"
++    android:minHeight="110dp"
++    android:targetCellWidth="2"
++    android:targetCellHeight="2"
++    android:minResizeWidth="110dp"
++    android:minResizeHeight="110dp"
++    android:updatePeriodMillis="0"
++    android:initialLayout="@layout/mw_raw_pure"
++    android:previewLayout="@layout/mw_raw_pure"
++    android:resizeMode="none"
++    android:widgetCategory="home_screen" />
+diff --git a/android/app/src/main/res/xml/mw_raw_text_info.xml b/android/app/src/main/res/xml/mw_raw_text_info.xml
+new file mode 100644
+index 0000000..976b34b
+--- /dev/null
++++ b/android/app/src/main/res/xml/mw_raw_text_info.xml
+@@ -0,0 +1,13 @@
++<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
++    android:description="原画满铺封面与加粗文字"
++    android:minWidth="110dp"
++    android:minHeight="110dp"
++    android:targetCellWidth="2"
++    android:targetCellHeight="2"
++    android:minResizeWidth="110dp"
++    android:minResizeHeight="110dp"
++    android:updatePeriodMillis="0"
++    android:initialLayout="@layout/mw_raw_text"
++    android:previewLayout="@layout/mw_raw_text"
++    android:resizeMode="none"
++    android:widgetCategory="home_screen" />
