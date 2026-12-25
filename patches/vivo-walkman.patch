@@ -220,10 +220,10 @@ index 0000000..a40a845
 +class RecentStripWidgetProvider : BaseMeloXWidgetProvider()
 diff --git a/android/app/src/main/kotlin/com/lladlam/melox/platform/widget/WidgetRenderer.kt b/android/app/src/main/kotlin/com/lladlam/melox/platform/widget/WidgetRenderer.kt
 new file mode 100644
-index 0000000..6beb44b
+index 0000000..b2bc03d
 --- /dev/null
 +++ b/android/app/src/main/kotlin/com/lladlam/melox/platform/widget/WidgetRenderer.kt
-@@ -0,0 +1,513 @@
+@@ -0,0 +1,514 @@
 +package com.lladlam.melox.platform.widget
 +
 +import android.app.PendingIntent
@@ -260,7 +260,7 @@ index 0000000..6beb44b
 +import kotlin.math.max
 +import kotlin.math.min
 +
-+internal object WidgetRenderer {
++object WidgetRenderer {
 +    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 +    private val renderMutex = Mutex()
 +    private val prefsName = "melox_desktop_widgets"
@@ -411,11 +411,11 @@ index 0000000..6beb44b
 +            views.setTextViewText(R.id.mw_title, displayTitle)
 +            views.setTextViewText(R.id.mw_artist, displayArtist)
 +            views.setImageViewResource(R.id.mw_play, playIcon)
++            views.setImageViewResource(R.id.mw_prev, R.drawable.mw_ic_prev)
++            views.setImageViewResource(R.id.mw_next, R.drawable.mw_ic_next)
 +            views.setInt(R.id.mw_prev, "setColorFilter", lightText)
 +            views.setInt(R.id.mw_play, "setColorFilter", lightText)
 +            views.setInt(R.id.mw_next, "setColorFilter", lightText)
-+            views.setImageViewResource(R.id.mw_prev, R.drawable.mw_ic_prev)
-+            views.setImageViewResource(R.id.mw_next, R.drawable.mw_ic_next)
 +            val coverShown = cover320 ?: cover360
 +            if (coverShown != null) {
 +                views.setImageViewBitmap(R.id.mw_cover, makeRoundCover(coverShown, settings.circleCover, 40))
@@ -610,16 +610,6 @@ index 0000000..6beb44b
 +        val y = (src.height - side) / 2
 +        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
 +        val canvas = Canvas(out)
-+        canvas.drawBitmap(src, Rect(x, y, x + side, y + side), Rect(0, 0, size, size), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-+        return out
-+    }
-+
-+    private fun makeRoundCover(src: Bitmap, circle: Boolean, radiusPx: Int, insetFraction: Float = 0f): Bitmap {
-+        val size = src.width
-+        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-+        val canvas = Canvas(out)
-+        val inset = size * insetFraction
-+        val dst = RectF(inset, inset, size - inset, size - inset)
 +        val path = Path()
 +        if (circle) {
 +            val r = min(dst.width(), dst.height()) / 2f
@@ -649,6 +639,7 @@ index 0000000..6beb44b
 +        val tmp = Bitmap.createBitmap(work, 64, 64, Bitmap.Config.ARGB_8888)
 +        canvas.drawBitmap(tmp, null, Rect(0, 0, 192, 192), Paint(Paint.FILTER_BITMAP_FLAG))
 +        canvas.drawRect(0f, 0f, 192f, 192f, Paint().apply { color = Color.argb(dimAlpha, 0, 0, 0) })
++        if (blurCache.size > 12) blurCache.clear()
 +        blurCache[key] = out
 +        return out
 +    }
@@ -739,7 +730,7 @@ index 0000000..6beb44b
 +}
 diff --git a/android/app/src/main/kotlin/com/lladlam/melox/platform/widget/WidgetSettingsActivity.kt b/android/app/src/main/kotlin/com/lladlam/melox/platform/widget/WidgetSettingsActivity.kt
 new file mode 100644
-index 0000000..42e6307
+index 0000000..657392a
 --- /dev/null
 +++ b/android/app/src/main/kotlin/com/lladlam/melox/platform/widget/WidgetSettingsActivity.kt
 @@ -0,0 +1,135 @@
@@ -822,7 +813,7 @@ index 0000000..42e6307
 +                isChecked = prefs.getBoolean(key, defaultVal)
 +                setOnCheckedChangeListener { _: CompoundButton, checked: Boolean ->
 +                    prefs.edit().putBoolean(key, checked).apply()
-+                    WidgetStateBridge.launchRender(this@WidgetSettingsActivity, null)
++                    WidgetRenderer.launchRender(this@WidgetSettingsActivity, null)
 +                }
 +            }
 +            row.addView(textCol, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
@@ -855,7 +846,7 @@ index 0000000..42e6307
 +        rg.setOnCheckedChangeListener { _, checkedId ->
 +            val idx = (checkedId - 10).coerceIn(0, 2)
 +            prefs.edit().putInt("dim_idx", idx).apply()
-+            WidgetStateBridge.launchRender(this, null)
++            WidgetRenderer.launchRender(this, null)
 +        }
 +        dimBox.addView(rg)
 +        root.addView(dimBox)
@@ -1168,463 +1159,7 @@ index 0000000..c8f93f3
 --- /dev/null
 +++ b/android/app/src/main/res/drawable/mw_bg_rounded.xml
 @@ -0,0 +1,4 @@
-+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
++<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle"
 +    <gradient android:angle="135" android:startColor="#2E2D34" android:centerColor="#1D1C22" android:endColor="#141318" android:type="linear" />
 +    <corners android:radius="28dp" />
 +</shape>
-diff --git a/android/app/src/main/res/drawable/mw_ic_next.xml b/android/app/src/main/res/drawable/mw_ic_next.xml
-new file mode 100644
-index 0000000..d7f4af3
---- /dev/null
-+++ b/android/app/src/main/res/drawable/mw_ic_next.xml
-@@ -0,0 +1,5 @@
-+<!-- Icon adapted from Lune (GPL-3.0, https://github.com/MrDemonc/Lune) -->
-+<vector xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:width="26dp" android:height="26dp" android:viewportWidth="24" android:viewportHeight="24">
-+    <path android:fillColor="#FFFFFFFF" android:pathData="M6,18l8.5,-6L6,6v12zM16,6v12h2V6h-2z" />
-+</vector>
-diff --git a/android/app/src/main/res/drawable/mw_ic_next_r.xml b/android/app/src/main/res/drawable/mw_ic_next_r.xml
-new file mode 100644
-index 0000000..2b2359a
---- /dev/null
-+++ b/android/app/src/main/res/drawable/mw_ic_next_r.xml
-@@ -0,0 +1,5 @@
-+<!-- Icon adapted from SimpMusic (GPL-3.0, https://github.com/maxrave-dev/SimpMusic) -->
-+<vector xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-+    <path android:fillColor="#FFFFFF" android:pathData="M2.5,16.13V7.88q0-0.45 0.3-0.73Q3.1,6.88 3.5,6.88q0.13,0 0.28,0.02Q3.93,6.93 4.05,7.02l6.2,4.15q0.23,0.15 0.34,0.36T10.7,12t-0.11,0.46q-0.11,0.21-0.34,0.36l-6.2,4.15q-0.12,0.1-0.27,0.13T3.5,17.13q-0.4,0-0.7-0.27T2.5,16.13Zm10,0V7.88q0-0.45 0.3-0.73q0.3-0.27 0.7-0.27q0.13,0 0.28,0.02q0.15,0.03 0.28,0.13l6.2,4.15q0.23,0.15 0.34,0.36T20.7,12t-0.11,0.46q-0.11,0.21-0.34,0.36l-6.2,4.15q-0.13,0.1-0.28,0.13T13.5,17.13q-0.4,0-0.7-0.27t-0.3-0.73Z" />
-+</vector>
-diff --git a/android/app/src/main/res/drawable/mw_ic_pause.xml b/android/app/src/main/res/drawable/mw_ic_pause.xml
-new file mode 100644
-index 0000000..260e945
---- /dev/null
-+++ b/android/app/src/main/res/drawable/mw_ic_pause.xml
-@@ -0,0 +1,5 @@
-+<!-- Icon adapted from Lune (GPL-3.0, https://github.com/MrDemonc/Lune) -->
-+<vector xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:width="28dp" android:height="28dp" android:viewportWidth="24" android:viewportHeight="24">
-+    <path android:fillColor="#FFFFFFFF" android:pathData="M6,19h4c0.55,0 1,-0.45 1,-1V6c0,-0.55 -0.45,-1 -1,-1H6c-0.55,0 -1,0.45 -1,1v12c0,0.55 0.45,1 1,1zm8,-14v12c0,0.55 0.45,1 1,1h4c0.55,0 1,-0.45 1,-1V6c0,-0.55 -0.45,-1 -1,-1h-4c-0.55,0 -1,0.45 -1,1z" />
-+</vector>
-diff --git a/android/app/src/main/res/drawable/mw_ic_pause_r.xml b/android/app/src/main/res/drawable/mw_ic_pause_r.xml
-new file mode 100644
-index 0000000..56edba9
---- /dev/null
-+++ b/android/app/src/main/res/drawable/mw_ic_pause_r.xml
-@@ -0,0 +1,5 @@
-+<!-- Icon adapted from SimpMusic (GPL-3.0, https://github.com/maxrave-dev/SimpMusic) -->
-+<vector xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-+    <path android:fillColor="#FFFFFF" android:pathData="M16,19q-0.82,0-1.41-0.59T14,17V7q0-0.82 0.59-1.41T16,5q0.82,0 1.41,0.59Q18,6.18 18,7V17q0,0.82-0.59,1.41T16,19ZM8,19q-0.82,0-1.41-0.59T6,17V7Q6,6.18 6.59,5.59T8,5Q8.83,5 9.41,5.59Q10,6.18 10,7V17q0,0.82-0.59,1.41Q8.83,19 8,19Z" />
-+</vector>
-diff --git a/android/app/src/main/res/drawable/mw_ic_play.xml b/android/app/src/main/res/drawable/mw_ic_play.xml
-new file mode 100644
-index 0000000..6b27af8
---- /dev/null
-+++ b/android/app/src/main/res/drawable/mw_ic_play.xml
-@@ -0,0 +1,5 @@
-+<!-- Icon adapted from Lune (GPL-3.0, https://github.com/MrDemonc/Lune) -->
-+<vector xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:width="28dp" android:height="28dp" android:viewportWidth="24" android:viewportHeight="24">
-+    <path android:fillColor="#FFFFFFFF" android:pathData="M8,5.14v13.72c0,0.8 0.88,1.29 1.56,0.86l10.97,-6.86c0.64,-0.4 0.64,-1.32 0,-1.72L9.56,4.28C8.88,3.85 8,4.34 8,5.14z" />
-+</vector>
-diff --git a/android/app/src/main/res/drawable/mw_ic_play_r.xml b/android/app/src/main/res/drawable/mw_ic_play_r.xml
-new file mode 100644
-index 0000000..03a9cab
---- /dev/null
-+++ b/android/app/src/main/res/drawable/mw_ic_play_r.xml
-@@ -0,0 +1,5 @@
-+<!-- Icon adapted from SimpMusic (GPL-3.0, https://github.com/maxrave-dev/SimpMusic) -->
-+<vector xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-+    <path android:fillColor="#FFFFFF" android:pathData="M8,17.18V6.82Q8,6.4 8.3,6.11Q8.6,5.82 9,5.82q0.13,0 0.26,0.04T9.53,5.97l8.15,5.18q0.23,0.15 0.34,0.38q0.11,0.23 0.11,0.48t-0.11,0.47t-0.34,0.38L9.53,18.02Q9.4,18.1 9.26,18.14Q9.13,18.18 9,18.18q-0.4,0-0.7-0.29T8,17.18Z" />
-+</vector>
-diff --git a/android/app/src/main/res/drawable/mw_ic_prev.xml b/android/app/src/main/res/drawable/mw_ic_prev.xml
-new file mode 100644
-index 0000000..8b0b301
---- /dev/null
-+++ b/android/app/src/main/res/drawable/mw_ic_prev.xml
-@@ -0,0 +1,5 @@
-+<!-- Icon adapted from Lune (GPL-3.0, https://github.com/MrDemonc/Lune) -->
-+<vector xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:width="26dp" android:height="26dp" android:viewportWidth="24" android:viewportHeight="24">
-+    <path android:fillColor="#FFFFFFFF" android:pathData="M6,6h2v12H6zm3.5,6l8.5,6V6z" />
-+</vector>
-diff --git a/android/app/src/main/res/drawable/mw_ic_prev_r.xml b/android/app/src/main/res/drawable/mw_ic_prev_r.xml
-new file mode 100644
-index 0000000..c2413b0
---- /dev/null
-+++ b/android/app/src/main/res/drawable/mw_ic_prev_r.xml
-@@ -0,0 +1,5 @@
-+<!-- Icon adapted from SimpMusic (GPL-3.0, https://github.com/maxrave-dev/SimpMusic) -->
-+<vector xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-+    <path android:fillColor="#FFFFFF" android:pathData="M19.95,16.98l-6.2-4.15q-0.22-0.15-0.34-0.36T13.3,12t0.11-0.46t0.34-0.36l6.2-4.15q0.13-0.1 0.27-0.13q0.15-0.02 0.27-0.02q0.4,0 0.7,0.27q0.3,0.28 0.3,0.73v8.25q0,0.45-0.3,0.73t-0.7,0.27q-0.13,0-0.27-0.02t-0.27-0.13Zm-10,0l-6.2-4.15q-0.22-0.15-0.34-0.36T3.3,12t0.11-0.46t0.34-0.36l6.2-4.15q0.13-0.1 0.28-0.13q0.15-0.02 0.27-0.02q0.4,0 0.7,0.27q0.3,0.28 0.3,0.73v8.25q0,0.45-0.3,0.73t-0.7,0.27q-0.13,0-0.27-0.02T9.95,16.98Z" />
-+</vector>
-diff --git a/android/app/src/main/res/drawable/mw_pill_bg.xml b/android/app/src/main/res/drawable/mw_pill_bg.xml
-new file mode 100644
-index 0000000..ecbf52b
---- /dev/null
-+++ b/android/app/src/main/res/drawable/mw_pill_bg.xml
-@@ -0,0 +1,4 @@
-+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-+    <solid android:color="#472E2E2E" />
-+    <corners android:radius="999dp" />
-+</shape>
-diff --git a/android/app/src/main/res/drawable/mw_placeholder_cover.xml b/android/app/src/main/res/drawable/mw_placeholder_cover.xml
-new file mode 100644
-index 0000000..865853d
---- /dev/null
-+++ b/android/app/src/main/res/drawable/mw_placeholder_cover.xml
-@@ -0,0 +1,7 @@
-+<!-- Music note placeholder vector -->
-+<vector xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:width="64dp" android:height="64dp"
-+    android:viewportWidth="24" android:viewportHeight="24">
-+    <path android:fillColor="#66FFFFFF"
-+        android:pathData="M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4V7h4V3h-6z" />
-+</vector>
-diff --git a/android/app/src/main/res/drawable/mw_play_disc.xml b/android/app/src/main/res/drawable/mw_play_disc.xml
-new file mode 100644
-index 0000000..7b26615
---- /dev/null
-+++ b/android/app/src/main/res/drawable/mw_play_disc.xml
-@@ -0,0 +1,3 @@
-+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
-+    <solid android:color="#732E2E2E" />
-+</shape>
-diff --git a/android/app/src/main/res/layout/mw_capsule.xml b/android/app/src/main/res/layout/mw_capsule.xml
-new file mode 100644
-index 0000000..71f7be7
---- /dev/null
-+++ b/android/app/src/main/res/layout/mw_capsule.xml
-@@ -0,0 +1,21 @@
-+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:id="@+id/mw_root" android:layout_width="match_parent" android:layout_height="match_parent">
-+    <ImageView android:id="@+id/mw_bg_full" android:layout_width="match_parent" android:layout_height="match_parent"
-+        android:scaleType="fitXY" android:src="@drawable/mw_bg_rounded" android:contentDescription="@null" />
-+    <ImageView android:id="@+id/mw_cover" android:layout_width="match_parent" android:layout_height="match_parent"
-+        android:scaleType="fitCenter" android:src="@drawable/mw_placeholder_cover" android:contentDescription="Cover" />
-+    <LinearLayout android:id="@+id/mw_controls_pill"
-+        android:layout_width="wrap_content" android:layout_height="wrap_content"
-+        android:layout_gravity="bottom|center_horizontal" android:layout_marginBottom="14dp"
-+        android:background="@drawable/mw_pill_bg" android:gravity="center_vertical" android:orientation="horizontal"
-+        android:paddingStart="10dp" android:paddingEnd="10dp" android:paddingTop="4dp" android:paddingBottom="4dp">
-+        <ImageView android:id="@+id/mw_prev" android:layout_width="30dp" android:layout_height="30dp"
-+            android:padding="4dp" android:src="@drawable/mw_ic_prev_r" android:contentDescription="Previous" />
-+        <ImageView android:id="@+id/mw_play" android:layout_width="40dp" android:layout_height="40dp"
-+            android:layout_marginStart="8dp" android:layout_marginEnd="8dp"
-+            android:background="@drawable/mw_play_disc" android:padding="7dp"
-+            android:src="@drawable/mw_ic_pause_r" android:contentDescription="PlayPause" />
-+        <ImageView android:id="@+id/mw_next" android:layout_width="30dp" android:layout_height="30dp"
-+            android:padding="4dp" android:src="@drawable/mw_ic_next_r" android:contentDescription="Next" />
-+    </LinearLayout>
-+</FrameLayout>
-diff --git a/android/app/src/main/res/layout/mw_lune_square.xml b/android/app/src/main/res/layout/mw_lune_square.xml
-new file mode 100644
-index 0000000..1646037
---- /dev/null
-+++ b/android/app/src/main/res/layout/mw_lune_square.xml
-@@ -0,0 +1,27 @@
-+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:id="@+id/mw_root" android:layout_width="match_parent" android:layout_height="match_parent"
-+    android:background="@drawable/mw_bg_rounded" android:clipToOutline="true">
-+    <ImageView android:id="@+id/mw_blur_bg" android:layout_width="match_parent" android:layout_height="match_parent"
-+        android:scaleType="centerCrop" android:contentDescription="@null" />
-+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
-+        android:orientation="vertical" android:gravity="center" android:padding="8dp">
-+        <ImageView android:id="@+id/mw_cover" android:layout_width="62dp" android:layout_height="62dp"
-+            android:scaleType="fitCenter" android:src="@drawable/mw_placeholder_cover" android:contentDescription="Cover" />
-+        <TextView android:id="@+id/mw_title" android:layout_width="match_parent" android:layout_height="wrap_content"
-+            android:layout_marginTop="3dp" android:text="歌曲标题" android:textColor="#FFFFFF" android:textSize="13sp" android:textStyle="bold"
-+            android:maxLines="1" android:ellipsize="end" android:gravity="center" />
-+        <TextView android:id="@+id/mw_artist" android:layout_width="match_parent" android:layout_height="wrap_content"
-+            android:text="歌手" android:textColor="#DCDCDC" android:textSize="10sp"
-+            android:maxLines="1" android:ellipsize="end" android:gravity="center" />
-+        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
-+            android:layout_marginTop="1dp" android:gravity="center" android:orientation="horizontal">
-+            <ImageView android:id="@+id/mw_prev" android:layout_width="30dp" android:layout_height="30dp"
-+                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_prev" android:contentDescription="Previous" />
-+            <ImageView android:id="@+id/mw_play" android:layout_width="38dp" android:layout_height="38dp"
-+                android:layout_marginStart="8dp" android:layout_marginEnd="8dp"
-+                android:padding="4dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_play" android:contentDescription="PlayPause" />
-+            <ImageView android:id="@+id/mw_next" android:layout_width="30dp" android:layout_height="30dp"
-+                android:padding="3dp" android:scaleType="fitCenter" android:src="@drawable/mw_ic_next" android:contentDescription="Next" />
-+        </LinearLayout>
-+    </LinearLayout>
-+</RelativeLayout>
-diff --git a/android/app/src/main/res/layout/mw_lune_tall.xml b/android/app/src/main/res/layout/mw_lune_tall.xml
-new file mode 100644
-index 0000000..6d58fd6
---- /dev/null
-+++ b/android/app/src/main/res/layout/mw_lune_tall.xml
-@@ -0,0 +1,42 @@
-+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:id="@+id/mw_root" android:layout_width="match_parent" android:layout_height="match_parent"
-+    android:background="@drawable/mw_bg_rounded" android:clipToOutline="true">
-+    <ImageView android:id="@+id/mw_blur_bg" android:layout_width="match_parent" android:layout_height="match_parent"
-+        android:scaleType="centerCrop" android:contentDescription="@null" />
-+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
-+        android:orientation="vertical" android:gravity="center" android:padding="12dp">
-+        <ImageView android:id="@+id/mw_cover" android:layout_width="104dp" android:layout_height="104dp"
-+            android:scaleType="fitCenter" android:src="@drawable/mw_placeholder_cover" android:contentDescription="Cover" />
-+        <TextView android:id="@+id/mw_title" android:layout_width="match_parent" android:layout_height="wrap_content"
-+            android:layout_marginTop="10dp" android:text="歌曲标题" android:textColor="#FFFFFF" android:textSize="16sp" android:textStyle="bold"
-+            android:maxLines="1" android:ellipsize="end" android:gravity="center" />
-+        <TextView android:id="@+id/mw_artist" android:layout_width="match_parent" android:layout_height="wrap_content"
-+            android:layout_marginTop="2dp" android:layout_marginBottom="6dp"
-+            android:text="歌手" android:textColor="#DCDCDC" android:textSize="12sp"
-+            android:maxLines="1" android:ellipsize="end" android:gravity="center" />
-+
-+    <LinearLayout
-+        android:layout_width="wrap_content"
-+        android:layout_height="wrap_content"
-+        android:gravity="center"
-+        android:orientation="horizontal">
-+        <ImageView
-+            android:id="@+id/mw_prev"
-+            android:layout_width="36dp" android:layout_height="36dp"
-+            android:padding="4dp" android:scaleType="fitCenter"
-+            android:src="@drawable/mw_ic_prev" android:contentDescription="Previous" />
-+        <ImageView
-+            android:id="@+id/mw_play"
-+            android:layout_width="46dp" android:layout_height="46dp"
-+            android:layout_marginStart="10dp" android:layout_marginEnd="10dp"
-+            android:padding="5dp" android:scaleType="fitCenter"
-+            android:src="@drawable/mw_ic_play" android:contentDescription="PlayPause" />
-+        <ImageView
-+            android:id="@+id/mw_next"
-+            android:layout_width="36dp" android:layout_height="36dp"
-+            android:padding="4dp" android:scaleType="fitCenter"
-+            android:src="@drawable/mw_ic_next" android:contentDescription="Next" />
-+    </LinearLayout>
-+
-+    </LinearLayout>
-+</RelativeLayout>
-diff --git a/android/app/src/main/res/layout/mw_lune_wide.xml b/android/app/src/main/res/layout/mw_lune_wide.xml
-new file mode 100644
-index 0000000..7fadb19
---- /dev/null
-+++ b/android/app/src/main/res/layout/mw_lune_wide.xml
-@@ -0,0 +1,46 @@
-+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:id="@+id/mw_root" android:layout_width="match_parent" android:layout_height="match_parent"
-+    android:background="@drawable/mw_bg_rounded" android:clipToOutline="true">
-+    <ImageView android:id="@+id/mw_blur_bg" android:layout_width="match_parent" android:layout_height="match_parent"
-+        android:scaleType="centerCrop" android:contentDescription="@null" />
-+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
-+        android:orientation="horizontal" android:gravity="center_vertical"
-+        android:paddingStart="18dp" android:paddingEnd="14dp" android:paddingTop="10dp" android:paddingBottom="10dp">
-+        <ImageView android:id="@+id/mw_cover" android:layout_width="94dp" android:layout_height="94dp"
-+            android:layout_marginEnd="14dp" android:scaleType="fitCenter" android:src="@drawable/mw_placeholder_cover" android:contentDescription="Cover" />
-+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-+            android:orientation="vertical" android:gravity="center_horizontal">
-+            <TextView android:id="@+id/mw_title" android:layout_width="match_parent" android:layout_height="wrap_content"
-+                android:text="歌曲标题" android:textColor="#FFFFFF" android:textSize="18sp" android:textStyle="bold"
-+                android:maxLines="1" android:ellipsize="end" android:gravity="center" />
-+            <TextView android:id="@+id/mw_artist" android:layout_width="match_parent" android:layout_height="wrap_content"
-+                android:layout_marginTop="3dp" android:layout_marginBottom="10dp"
-+                android:text="歌手" android:textColor="#DCDCDC" android:textSize="14sp"
-+                android:maxLines="1" android:ellipsize="end" android:gravity="center" />
-+
-+    <LinearLayout
-+        android:layout_width="wrap_content"
-+        android:layout_height="wrap_content"
-+        android:gravity="center"
-+        android:orientation="horizontal">
-+        <ImageView
-+            android:id="@+id/mw_prev"
-+            android:layout_width="36dp" android:layout_height="36dp"
-+            android:padding="4dp" android:scaleType="fitCenter"
-+            android:src="@drawable/mw_ic_prev" android:contentDescription="Previous" />
-+        <ImageView
-+            android:id="@+id/mw_play"
-+            android:layout_width="46dp" android:layout_height="46dp"
-+            android:layout_marginStart="10dp" android:layout_marginEnd="10dp"
-+            android:padding="5dp" android:scaleType="fitCenter"
-+            android:src="@drawable/mw_ic_play" android:contentDescription="PlayPause" />
-+        <ImageView
-+            android:id="@+id/mw_next"
-+            android:layout_width="36dp" android:layout_height="36dp"
-+            android:padding="4dp" android:scaleType="fitCenter"
-+            android:src="@drawable/mw_ic_next" android:contentDescription="Next" />
-+    </LinearLayout>
-+
-+        </LinearLayout>
-+    </LinearLayout>
-+</RelativeLayout>
-diff --git a/android/app/src/main/res/layout/mw_recent.xml b/android/app/src/main/res/layout/mw_recent.xml
-new file mode 100644
-index 0000000..b88635d
---- /dev/null
-+++ b/android/app/src/main/res/layout/mw_recent.xml
-@@ -0,0 +1,45 @@
-+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:id="@+id/mw_root" android:layout_width="match_parent" android:layout_height="match_parent">
-+    <ImageView android:id="@+id/mw_bg_full" android:layout_width="match_parent" android:layout_height="match_parent"
-+        android:scaleType="fitXY" android:src="@drawable/mw_bg_rounded" android:contentDescription="@null" />
-+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
-+        android:orientation="vertical" android:paddingStart="12dp" android:paddingEnd="12dp"
-+        android:paddingTop="8dp" android:paddingBottom="9dp">
-+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
-+            android:orientation="horizontal" android:gravity="center_vertical">
-+            <ImageView android:id="@+id/mw_cover" android:layout_width="50dp" android:layout_height="50dp"
-+                android:scaleType="fitCenter" android:src="@drawable/mw_placeholder_cover" android:contentDescription="Cover" />
-+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-+                android:layout_marginStart="10dp" android:layout_marginEnd="4dp" android:orientation="vertical">
-+                <TextView android:id="@+id/mw_title" android:layout_width="match_parent" android:layout_height="wrap_content"
-+                    android:text="歌曲标题" android:textColor="#FFFFFF" android:textSize="14sp" android:textStyle="bold"
-+                    android:maxLines="1" android:ellipsize="end" />
-+                <TextView android:id="@+id/mw_artist" android:layout_width="match_parent" android:layout_height="wrap_content"
-+                    android:text="歌手" android:textColor="#E6FFFFFF" android:textSize="12sp"
-+                    android:maxLines="1" android:ellipsize="end" />
-+            </LinearLayout>
-+            <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
-+                android:gravity="center_vertical" android:orientation="horizontal">
-+                <ImageView android:id="@+id/mw_prev" android:layout_width="28dp" android:layout_height="28dp"
-+                    android:padding="3dp" android:src="@drawable/mw_ic_prev_r" android:contentDescription="Previous" />
-+                <ImageView android:id="@+id/mw_play" android:layout_width="34dp" android:layout_height="34dp"
-+                    android:padding="4dp" android:src="@drawable/mw_ic_pause_r" android:contentDescription="PlayPause" />
-+                <ImageView android:id="@+id/mw_next" android:layout_width="28dp" android:layout_height="28dp"
-+                    android:padding="3dp" android:src="@drawable/mw_ic_next_r" android:contentDescription="Next" />
-+            </LinearLayout>
-+        </LinearLayout>
-+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-+            android:layout_marginTop="6dp" android:gravity="center_vertical" android:orientation="horizontal">
-+            <ImageView android:id="@+id/mw_tile_0" android:layout_width="0dp" android:layout_weight="1" android:layout_height="52dp"
-+                android:layout_margin="3dp" android:scaleType="centerInside" android:src="@drawable/mw_placeholder_cover" android:contentDescription="Track0" />
-+            <ImageView android:id="@+id/mw_tile_1" android:layout_width="0dp" android:layout_weight="1" android:layout_height="52dp"
-+                android:layout_margin="3dp" android:scaleType="centerInside" android:src="@drawable/mw_placeholder_cover" android:contentDescription="Track1" />
-+            <ImageView android:id="@+id/mw_tile_2" android:layout_width="0dp" android:layout_weight="1" android:layout_height="52dp"
-+                android:layout_margin="3dp" android:scaleType="centerInside" android:src="@drawable/mw_placeholder_cover" android:contentDescription="Track2" />
-+            <ImageView android:id="@+id/mw_tile_3" android:layout_width="0dp" android:layout_weight="1" android:layout_height="52dp"
-+                android:layout_margin="3dp" android:scaleType="centerInside" android:src="@drawable/mw_placeholder_cover" android:contentDescription="Track3" />
-+            <ImageView android:id="@+id/mw_tile_4" android:layout_width="0dp" android:layout_weight="1" android:layout_height="52dp"
-+                android:layout_margin="3dp" android:scaleType="centerInside" android:src="@drawable/mw_placeholder_cover" android:contentDescription="Track4" />
-+        </LinearLayout>
-+    </LinearLayout>
-+</FrameLayout>
-diff --git a/android/app/src/main/res/values/mw_widget_strings.xml b/android/app/src/main/res/values/mw_widget_strings.xml
-new file mode 100644
-index 0000000..e7b3585
---- /dev/null
-+++ b/android/app/src/main/res/values/mw_widget_strings.xml
-@@ -0,0 +1,11 @@
-+<resources>
-+    <!-- Desktop widget strings (Lune / SimpMusic inspired adaptations for MeloX, GPL-3.0) -->
-+    <string name="mw_lune_wide_label">弥乐 · 模糊横版</string>
-+    <string name="mw_lune_square_label">弥乐 · 模糊方形</string>
-+    <string name="mw_lune_tall_label">弥乐 · 模糊竖版</string>
-+    <string name="mw_capsule_label">弥乐 · 封面胶囊</string>
-+    <string name="mw_recent_label">弥乐 · 最近播放</string>
-+    <string name="mw_desc_lune">封面模糊背景与控制键</string>
-+    <string name="mw_desc_capsule">满铺封面与悬浮控制胶囊</string>
-+    <string name="mw_desc_recent">正在播放与最近播放封面</string>
-+</resources>
-diff --git a/android/app/src/main/res/xml/mw_capsule_info.xml b/android/app/src/main/res/xml/mw_capsule_info.xml
-new file mode 100644
-index 0000000..b6ebbf0
---- /dev/null
-+++ b/android/app/src/main/res/xml/mw_capsule_info.xml
-@@ -0,0 +1,14 @@
-+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:label="@string/mw_capsule_label"
-+    android:description="@string/mw_desc_capsule"
-+    android:minWidth="110dp"
-+    android:minHeight="110dp"
-+    android:targetCellWidth="2"
-+    android:targetCellHeight="2"
-+    android:minResizeWidth="110dp"
-+    android:minResizeHeight="110dp"
-+    android:updatePeriodMillis="0"
-+    android:initialLayout="@layout/mw_capsule"
-+    android:previewLayout="@layout/mw_capsule"
-+    android:resizeMode="none"
-+    android:widgetCategory="home_screen" />
-\ No newline at end of file
-diff --git a/android/app/src/main/res/xml/mw_lune_square_info.xml b/android/app/src/main/res/xml/mw_lune_square_info.xml
-new file mode 100644
-index 0000000..0f16b5e
---- /dev/null
-+++ b/android/app/src/main/res/xml/mw_lune_square_info.xml
-@@ -0,0 +1,15 @@
-+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:label="@string/mw_lune_square_label"
-+    android:description="@string/mw_desc_lune"
-+    android:configure="com.lladlam.melox.platform.widget.WidgetSettingsActivity"
-+    android:minWidth="110dp"
-+    android:minHeight="110dp"
-+    android:targetCellWidth="2"
-+    android:targetCellHeight="2"
-+    android:minResizeWidth="110dp"
-+    android:minResizeHeight="110dp"
-+    android:updatePeriodMillis="0"
-+    android:initialLayout="@layout/mw_lune_square"
-+    android:previewLayout="@layout/mw_lune_square"
-+    android:resizeMode="none"
-+    android:widgetCategory="home_screen" />
-\ No newline at end of file
-diff --git a/android/app/src/main/res/xml/mw_lune_tall_info.xml b/android/app/src/main/res/xml/mw_lune_tall_info.xml
-new file mode 100644
-index 0000000..95ec5c2
---- /dev/null
-+++ b/android/app/src/main/res/xml/mw_lune_tall_info.xml
-@@ -0,0 +1,15 @@
-+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:label="@string/mw_lune_tall_label"
-+    android:description="@string/mw_desc_lune"
-+    android:configure="com.lladlam.melox.platform.widget.WidgetSettingsActivity"
-+    android:minWidth="110dp"
-+    android:minHeight="180dp"
-+    android:targetCellWidth="2"
-+    android:targetCellHeight="3"
-+    android:minResizeWidth="110dp"
-+    android:minResizeHeight="110dp"
-+    android:updatePeriodMillis="0"
-+    android:initialLayout="@layout/mw_lune_tall"
-+    android:previewLayout="@layout/mw_lune_tall"
-+    android:resizeMode="none"
-+    android:widgetCategory="home_screen" />
-\ No newline at end of file
-diff --git a/android/app/src/main/res/xml/mw_lune_wide_info.xml b/android/app/src/main/res/xml/mw_lune_wide_info.xml
-new file mode 100644
-index 0000000..d675d07
---- /dev/null
-+++ b/android/app/src/main/res/xml/mw_lune_wide_info.xml
-@@ -0,0 +1,15 @@
-+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:label="@string/mw_lune_wide_label"
-+    android:description="@string/mw_desc_lune"
-+    android:configure="com.lladlam.melox.platform.widget.WidgetSettingsActivity"
-+    android:minWidth="250dp"
-+    android:minHeight="110dp"
-+    android:targetCellWidth="4"
-+    android:targetCellHeight="2"
-+    android:minResizeWidth="110dp"
-+    android:minResizeHeight="110dp"
-+    android:updatePeriodMillis="0"
-+    android:initialLayout="@layout/mw_lune_wide"
-+    android:previewLayout="@layout/mw_lune_wide"
-+    android:resizeMode="horizontal|vertical"
-+    android:widgetCategory="home_screen" />
-\ No newline at end of file
-diff --git a/android/app/src/main/res/xml/mw_recent_info.xml b/android/app/src/main/res/xml/mw_recent_info.xml
-new file mode 100644
-index 0000000..fdd0b12
---- /dev/null
-+++ b/android/app/src/main/res/xml/mw_recent_info.xml
-@@ -0,0 +1,14 @@
-+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-+    android:label="@string/mw_recent_label"
-+    android:description="@string/mw_desc_recent"
-+    android:minWidth="250dp"
-+    android:minHeight="110dp"
-+    android:targetCellWidth="4"
-+    android:targetCellHeight="2"
-+    android:minResizeWidth="110dp"
-+    android:minResizeHeight="110dp"
-+    android:updatePeriodMillis="0"
-+    android:initialLayout="@layout/mw_recent"
-+    android:previewLayout="@layout/mw_recent"
-+    android:resizeMode="none"
-+    android:widgetCategory="home_screen" />
-\ No newline at end of file
