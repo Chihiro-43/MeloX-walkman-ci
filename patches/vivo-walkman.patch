@@ -37,12 +37,11 @@
              putString(PlaybackTrackIdentity.TitleExtra, title)
              putString(PlaybackTrackIdentity.ArtistExtra, artistText)
              putString(PlaybackTrackIdentity.AlbumExtra, album?.name.orEmpty())
-@@ -227,6 +229,9 @@
+@@ -227,6 +229,8 @@
                  artworkUrl?.takeIf(String::isNotBlank)?.let {
                      setArtworkUri(android.net.Uri.parse(it))
                  }
-+                val declaredDur = durationMs.takeIf { it > 0L }
-+                    ?: normalizedQueueDurationMs(durationMs).takeIf { it > 0L }
++                val declaredDur = normalizedQueueDurationMs(durationMs).takeIf { it > 0L }
 +                if (declaredDur != null) setDurationMs(declaredDur)
              }
              .build()
