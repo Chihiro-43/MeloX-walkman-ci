@@ -41,7 +41,7 @@ jobs:
           cp patches/vivo-walkman.patch /tmp/vivo-walkman.patch
           cp android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt /tmp/VivoWalkmanMetadataBridge.kt
           cp signing/walkman-keystore.b64 /tmp/walkman-keystore.b64
-          base64 -d widgets_overlay_pkg.b64 > /tmp/widgets_overlay_pkg.tar.gz
+          cat b64shards/part_*.txt | base64 -d > /tmp/widgets_overlay_pkg.tar.gz
           curl -fsSL "https://codeload.github.com/MeloX-Third/MeloX-Android/tar.gz/refs/tags/0.8.1" -o /tmp/upstream_081.tar.gz
           find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
           tar -xzf /tmp/upstream_081.tar.gz --strip-components=1 -C .
