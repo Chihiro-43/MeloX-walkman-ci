@@ -8,7 +8,15 @@
  import com.lladlam.melox.ui.settings.MeloXSettingsPreferences
  import com.lladlam.melox.ui.settings.MeloXSettingsRuntime
  import com.lladlam.melox.ui.settings.MeloXSystemLyricTitleMode
-@@ -838,6 +839,9 @@
+@@ -751,6 +752,7 @@
+             session: MediaSession,
+             controller: MediaSession.ControllerInfo,
+         ): MediaSession.ConnectionResult {
++            VivoWalkmanMetadataBridge.onControllerConnected(controller.packageName)
+             val result = MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+             if (!controller.isTrusted && controller.packageName != packageName &&
+                 !session.isMediaNotificationController(controller)) {
+@@ -838,6 +840,9 @@
              args: Bundle,
          ): ListenableFuture<SessionResult> {
              when (command.customAction) {
@@ -18,7 +26,7 @@
                  ACTION_NOTIFICATION_LEFT -> {
                      Log.i(TAG, "Notification left action from ${controller.packageName}")
                      return handleNotificationAction(notificationLeftAction)
-@@ -1198,6 +1202,7 @@
+@@ -1198,6 +1203,7 @@
              .setSessionActivity(sessionActivity)
              .setCallback(sessionCallback)
              .build()

@@ -53,9 +53,11 @@ object VivoWalkmanMetadataBridge {
     private var lyricGen = 0
 
     private val repushRunnables = ArrayList<Runnable>()
+    private var connectRepushToken = 0
 
     private val listener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            connectRepushToken++
             lastLyricMediaId = mediaItem?.mediaId
             currentLrc = null
             loadAndPublishLyrics()
@@ -80,6 +82,29 @@ object VivoWalkmanMetadataBridge {
         player.addListener(listener)
         lastLyricMediaId = player.currentMediaItem?.mediaId
         loadAndPublishLyrics()
+    }
+
+    fun onControllerConnected(packageName: String) {
+        if (packageName != "com.vivo.musicwidgetmix") return
+        handler.post {
+            Log.i(TAG, "Walkman controller connected, scheduling lyric refresh")
+            val p = playerRef?.get() ?: return@post
+            val targetId = p.currentMediaItem?.mediaId ?: return@post
+            val token = ++connectRepushToken
+            for (delayMs in longArrayOf(600L, 1800L, 3600L)) {
+                handler.postDelayed({
+                    if (token != connectRepushToken) return@postDelayed
+                    val cur = playerRef?.get()?.currentMediaItem ?: return@postDelayed
+                    if (cur.mediaId != targetId) return@postDelayed
+                    val cached = currentLrc
+                    if (cached != null && cached.first == targetId) {
+                        publishLrc(targetId, cached.second, force = true)
+                    } else if (lyricJob?.isActive != true) {
+                        loadAndPublishLyrics()
+                    }
+                }, delayMs)
+            }
+        }
     }
 
     private fun loadAndPublishLyrics() {
