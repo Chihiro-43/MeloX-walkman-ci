@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-debug:
+  build-release:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout walkman branch
@@ -66,37 +66,28 @@ jobs:
           print('Patched onGetSession for legacy controller and verified support.service')
           EOF
 
-      - name: Install fixed debug keystore and pin debug signingConfig
+      - name: Install fixed keystore and add ProGuard keeps
         run: |
           base64 -d /tmp/walkman-keystore.b64 > /tmp/walkman.keystore
-          python3 - <<'EOF'
-          p = 'android/app/build.gradle.kts'
-          g = open(p, encoding='utf-8').read()
-          anchor = "    buildTypes {\n        getByName(\"debug\") {"
-          assert g.count(anchor) == 1
-          addition = (
-              "    signingConfigs.getByName(\"debug\").apply {\n"
-              "        storeFile = file(\"/tmp/walkman.keystore\")\n"
-              "        storePassword = \"android\"\n"
-              "        keyAlias = \"androiddebugkey\"\n"
-              "        keyPassword = \"android\"\n"
-              "    }\n"
-          )
-          open(p, 'w', encoding='utf-8').write(g.replace(anchor, addition + anchor, 1))
-          print('Pinned debug signingConfig to /tmp/walkman.keystore')
-          EOF
+          cat >> android/app/proguard-rules.pro <<'EOF_PRO'
+          -keep class com.lladlam.melox.platform.widget.** { *; }
+          -keep class com.lladlam.melox.platform.vivo.** { *; }
+          EOF_PRO
+          test -s /tmp/walkman.keystore
+          echo "Fixed keystore ready and ProGuard keeps added"
 
-      - name: Build debug APK
+      - name: Build release APK
         run: |
           chmod +x android/gradlew
           cd android
           JFLAGS="-Dorg.gradle.internal.http.connectionTimeout=120000 -Dorg.gradle.internal.http.socketTimeout=120000"
-          ./gradlew :app:assembleDebug --no-daemon --max-workers=4 --stacktrace $JFLAGS 2>&1 | tee /tmp/build_log.txt
+          RELARGS="-PmeloxReleaseIdSuffix=.dev -PmeloxReleaseStoreFile=/tmp/walkman.keystore -PmeloxReleaseStorePassword=android -PmeloxReleaseKeyAlias=androiddebugkey -PmeloxReleaseKeyPassword=android"
+          ./gradlew :app:assembleRelease --no-daemon --max-workers=4 --stacktrace $RELARGS $JFLAGS 2>&1 | tee /tmp/build_log.txt
           rc=${PIPESTATUS[0]}
           if [ "$rc" -ne 0 ]; then
             echo "First attempt failed rc=$rc, retrying once after 20s (auto-recover network blips)" | tee -a /tmp/build_log.txt
             sleep 20
-            ./gradlew :app:assembleDebug --no-daemon --max-workers=4 --stacktrace $JFLAGS 2>&1 | tee -a /tmp/build_log.txt
+            ./gradlew :app:assembleRelease --no-daemon --max-workers=4 --stacktrace $RELARGS $JFLAGS 2>&1 | tee -a /tmp/build_log.txt
             rc=${PIPESTATUS[0]}
           fi
           exit $rc
@@ -117,9 +108,13 @@ jobs:
         run: |
           APKSIGNER=$(find "${ANDROID_HOME:-/opt/android-sdk}" -name apksigner -type f 2>/dev/null | head -1)
           echo "Using apksigner: $APKSIGNER"
-          "$APKSIGNER" verify --print-certs android/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk | tee /tmp/cert_info.txt
+          APK="android/app/build/outputs/apk/release/app-arm64-v8a-release.apk"
+          if [ ! -f "$APK" ]; then APK=$(find android/app/build/outputs/apk/release -name "*arm64-v8a*.apk" | head -1); fi
+          echo "Release APK: $APK"
+          test -n "$APK" && test -f "$APK"
+          "$APKSIGNER" verify --print-certs "$APK" | tee /tmp/cert_info.txt
           grep -i "270922b0831853ccac40da114147c40d93b6056ac6fc448501a0f7024ef8cdd3" /tmp/cert_info.txt
-          cp android/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk /tmp/MeloX-walkman-arm64-v8a.apk
+          cp "$APK" /tmp/MeloX-walkman-arm64-v8a.apk
           gh release view walkman-latest --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1 \
             || gh release create walkman-latest --repo "${GITHUB_REPOSITORY}" \
                  --prerelease --target walkman --title "Atomic Walkman build" \
@@ -128,10 +123,10 @@ jobs:
             /tmp/MeloX-walkman-arm64-v8a.apk \
             --clobber --repo "${GITHUB_REPOSITORY}"
 
-      - name: Upload debug APKs
+      - name: Upload release APKs
         uses: actions/upload-artifact@v4
         with:
-          name: MeloX-walkman-debug
-          path: android/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+          name: MeloX-walkman-release
+          path: android/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 14
