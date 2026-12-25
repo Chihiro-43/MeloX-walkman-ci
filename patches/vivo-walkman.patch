@@ -55,10 +55,10 @@ index a318123..08d4583 100644
  </manifest>
 diff --git a/android/app/src/main/kotlin/com/lladlam/melox/platform/widget/FullBleedWidgets.kt b/android/app/src/main/kotlin/com/lladlam/melox/platform/widget/FullBleedWidgets.kt
 new file mode 100644
-index 0000000..59593f7
+index 0000000..ec8c09f
 --- /dev/null
 +++ b/android/app/src/main/kotlin/com/lladlam/melox/platform/widget/FullBleedWidgets.kt
-@@ -0,0 +1,484 @@
+@@ -0,0 +1,503 @@
 +package com.lladlam.melox.platform.widget
 +
 +import android.app.PendingIntent
@@ -462,22 +462,41 @@ index 0000000..59593f7
 +        }
 +
 +        val sLight = if (hasHue) (avgSat * 0.55f).coerceIn(0.16f, 0.28f) else 0.08f
-+        if (lumBg < 0.28f) {
-+            for (v in listOf(0.78f, 0.80f, 0.82f, 0.84f, 0.86f)) {
-+                val base = Color.HSVToColor(floatArrayOf(hue, sLight, v))
-+                val c = mixGrey(base, 142, 138, 133, 0.22f)
-+                if (contrastRatio(c, bgColor) >= 3.3f) return c
++        val sDark = if (hasHue) (avgSat * 0.45f).coerceIn(0.12f, 0.22f) else 0.06f
++
++        if (lumBg < 0.16f) {
++            val grid = listOf(
++                floatArrayOf(0.78f, 0.22f), floatArrayOf(0.80f, 0.22f),
++                floatArrayOf(0.82f, 0.22f), floatArrayOf(0.84f, 0.22f),
++                floatArrayOf(0.86f, 0.20f), floatArrayOf(0.88f, 0.16f),
++                floatArrayOf(0.90f, 0.14f),
++            )
++            var bestC = 0; var bestRatio = 0f
++            for (vm in grid) {
++                val base = Color.HSVToColor(floatArrayOf(hue, sLight, vm[0]))
++                val c = mixGrey(base, 142, 138, 133, vm[1])
++                val ratio = contrastRatio(c, bgColor)
++                if (ratio > bestRatio) { bestRatio = ratio; bestC = c }
++                if (ratio >= 3.4f) return c
 +            }
++            if (bestC != 0) return bestC
 +        }
 +
-+        val sDark = if (hasHue) (avgSat * 0.45f).coerceIn(0.12f, 0.22f) else 0.06f
-+        for (v in listOf(0.30f, 0.27f, 0.25f, 0.22f, 0.19f)) {
-+            val base = Color.HSVToColor(floatArrayOf(hue, sDark, v))
-+            val c = mixGrey(base, 58, 55, 53, 0.22f)
-+            if (contrastRatio(c, bgColor) >= 3.5f) return c
++        val darkGrid = listOf(
++            floatArrayOf(0.30f, 0.22f), floatArrayOf(0.28f, 0.20f),
++            floatArrayOf(0.26f, 0.20f), floatArrayOf(0.24f, 0.18f),
++            floatArrayOf(0.22f, 0.18f), floatArrayOf(0.20f, 0.16f),
++            floatArrayOf(0.18f, 0.16f), floatArrayOf(0.15f, 0.15f),
++        )
++        var bestDarkC = 0; var bestDarkRatio = 0f
++        for (vm in darkGrid) {
++            val base = Color.HSVToColor(floatArrayOf(hue, sDark, vm[0]))
++            val c = mixGrey(base, 58, 55, 53, vm[1])
++            val ratio = contrastRatio(c, bgColor)
++            if (ratio > bestDarkRatio) { bestDarkRatio = ratio; bestDarkC = c }
++            if (ratio >= 3.5f) return c
 +        }
-+        val fb = Color.HSVToColor(floatArrayOf(hue, sDark, 0.20f))
-+        return mixGrey(fb, 58, 55, 53, 0.22f)
++        return if (bestDarkC != 0) bestDarkC else Color.rgb(46, 42, 44)
 +    }
 +
 +    private fun centerCropSquare(src: Bitmap, size: Int): Bitmap {
