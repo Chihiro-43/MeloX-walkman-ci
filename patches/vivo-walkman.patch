@@ -1,8 +1,8 @@
 diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
-index a318123..d1cd4c3 100644
+index a318123..6572ca0 100644
 --- a/android/app/src/main/AndroidManifest.xml
 +++ b/android/app/src/main/AndroidManifest.xml
-@@ -256,5 +256,34 @@
+@@ -256,5 +256,50 @@
          <meta-data
              android:name="lyricon_module_tags"
              android:resource="@array/lyricon_module_tags" />
@@ -27,6 +27,22 @@ index a318123..d1cd4c3 100644
 +        <receiver android:name=".platform.widget.RecentStripWidgetProvider" android:exported="false" android:label="@string/mw_recent_label">
 +            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
 +            <meta-data android:name="android.appwidget.provider" android:resource="@xml/mw_recent_info" />
++        </receiver>
++        <receiver android:name=".platform.widget.RawTextWidgetProvider" android:exported="false" android:label="@string/mw_raw_text_label">
++            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
++            <meta-data android:name="android.appwidget.provider" android:resource="@xml/mw_raw_text_info" />
++        </receiver>
++        <receiver android:name=".platform.widget.RawPureWidgetProvider" android:exported="false" android:label="@string/mw_raw_pure_label">
++            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
++            <meta-data android:name="android.appwidget.provider" android:resource="@xml/mw_raw_pure_info" />
++        </receiver>
++        <receiver android:name=".platform.widget.GradTextWidgetProvider" android:exported="false" android:label="@string/mw_grad_text_label">
++            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
++            <meta-data android:name="android.appwidget.provider" android:resource="@xml/mw_grad_text_info" />
++        </receiver>
++        <receiver android:name=".platform.widget.GradPureWidgetProvider" android:exported="false" android:label="@string/mw_grad_pure_label">
++            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
++            <meta-data android:name="android.appwidget.provider" android:resource="@xml/mw_grad_pure_info" />
 +        </receiver>
 +        <receiver android:name=".platform.widget.WidgetActionReceiver" android:exported="false" />
 +        <activity
