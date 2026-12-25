@@ -8,15 +8,6 @@
  import com.lladlam.melox.ui.settings.MeloXSettingsPreferences
  import com.lladlam.melox.ui.settings.MeloXSettingsRuntime
  import com.lladlam.melox.ui.settings.MeloXSystemLyricTitleMode
-@@ -726,7 +727,7 @@
- 
- 
-         override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
--            if (updatingSystemLyricsMetadata) return
-+            if (updatingSystemLyricsMetadata || VivoWalkmanMetadataBridge.updating) return
-             if (mixStartedAt == 0L && preparedMixSourceId != null) {
-                 val active = player
-                 val currentId = active?.currentMediaItem?.mediaId
 @@ -838,6 +839,9 @@
              args: Bundle,
          ): ListenableFuture<SessionResult> {
@@ -35,3 +26,62 @@
          publishSystemFavoriteCustomActions()
          refreshNotificationButtons()
          MeloXSettingsPreferences.registerChangeListener(this, notificationPreferenceListener)
+--- a/android/app/src/main/kotlin/com/lladlam/melox/playback/ProviderPlaybackCommands.kt
++++ b/android/app/src/main/kotlin/com/lladlam/melox/playback/ProviderPlaybackCommands.kt
+@@ -205,6 +205,8 @@
+             putString(PlaybackTrackIdentity.SourceExtra, id.sourceId.value)
+             putString(PlaybackTrackIdentity.ResourceIdExtra, id.value)
+             putLong(PlaybackTrackIdentity.DurationMsExtra, normalizedQueueDurationMs(durationMs))
++            putLong("vivomusicmix.media.metadata.support_event", 223L)
++            putLong("vivomusicmix.media.metadata.LOOP_MODE", 1L)
+             putString(PlaybackTrackIdentity.TitleExtra, title)
+             putString(PlaybackTrackIdentity.ArtistExtra, artistText)
+             putString(PlaybackTrackIdentity.AlbumExtra, album?.name.orEmpty())
+@@ -227,6 +229,9 @@
+                 artworkUrl?.takeIf(String::isNotBlank)?.let {
+                     setArtworkUri(android.net.Uri.parse(it))
+                 }
++                val declaredDur = durationMs.takeIf { it > 0L }
++                    ?: normalizedQueueDurationMs(durationMs).takeIf { it > 0L }
++                if (declaredDur != null) setDurationMs(declaredDur)
+             }
+             .build()
+ 
+--- a/android/app/src/main/kotlin/com/lladlam/melox/playback/PlaybackCommands.kt
++++ b/android/app/src/main/kotlin/com/lladlam/melox/playback/PlaybackCommands.kt
+@@ -601,6 +601,8 @@
+                     putString(QUEUE_ENTRY_ID_KEY, UUID.randomUUID().toString())
+                     putBoolean(HEART_MODE_KEY, heartMode)
+                     putLong(PlaybackTrackIdentity.DurationMsExtra, durationMs.coerceAtLeast(0L))
++                    putLong("vivomusicmix.media.metadata.support_event", 223L)
++                    putLong("vivomusicmix.media.metadata.LOOP_MODE", 1L)
+                     putBoolean(PlaybackTrackIdentity.IsFavoriteExtra, false)
+                     playlistId?.let { putLong(PLAYLIST_ID_KEY, it) }
+                 },
+@@ -609,6 +611,7 @@
+                 artworkOverride?.let(::setArtworkUri) ?: artworkUrl
+                     ?.takeIf(String::isNotBlank)
+                     ?.let { setArtworkUri(Uri.parse(it)) }
++                if (durationMs > 0L) setDurationMs(durationMs)
+             }
+             .build()
+ 
+--- a/android/app/src/main/kotlin/com/lladlam/melox/playback/MeloXPlaybackQueueStore.kt
++++ b/android/app/src/main/kotlin/com/lladlam/melox/playback/MeloXPlaybackQueueStore.kt
+@@ -132,6 +132,8 @@
+                     value.optString("standardTrack").takeIf(String::isNotBlank)?.let { putString(PlaybackTrackIdentity.TrackJsonExtra, it) }
+                     value.optString("source").takeIf(String::isNotBlank)?.let { putString(PlaybackTrackIdentity.SourceExtra, it) }
+                     value.optString("resourceId").takeIf(String::isNotBlank)?.let { putString(PlaybackTrackIdentity.ResourceIdExtra, it) }
++                    putLong("vivomusicmix.media.metadata.support_event", 223L)
++                    putLong("vivomusicmix.media.metadata.LOOP_MODE", 1L)
+                 }
+                 add(
+                     MediaItem.Builder()
+@@ -152,6 +154,7 @@
+                                 .setAlbumTitle(value.optString("album"))
+                                 .apply { value.optString("artwork").takeIf(String::isNotBlank)?.let { setArtworkUri(Uri.parse(it)) } }
+                                 .setExtras(extras)
++                                .apply { value.optLong("durationMs", 0L).takeIf { it > 0L }?.let { setDurationMs(it) } }
+                                 .build(),
+                         )
+                         .build(),
