@@ -1,0 +1,132 @@
+name: Build
+
+on:
+  push:
+    branches:
+      - walkman
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: walkman-build
+  cancel-in-progress: true
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout walkman branch
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-37.1" "build-tools;37.0.0" "platform-tools"
+
+      - name: Reset tree to upstream 0.8.1 and apply walkman patch
+        run: |
+          cp patches/vivo-walkman.patch /tmp/vivo-walkman.patch
+          cp android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt /tmp/VivoWalkmanMetadataBridge.kt
+          cp signing/walkman-keystore.b64 /tmp/walkman-keystore.b64
+          cat b64shards/part_*.txt | base64 -d > /tmp/widgets_overlay_pkg.tar.gz
+          curl -fsSL "https://codeload.github.com/MeloX-Third/MeloX-Android/tar.gz/refs/tags/0.8.1" -o /tmp/upstream_081.tar.gz
+          find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+          tar -xzf /tmp/upstream_081.tar.gz --strip-components=1 -C .
+          cp /tmp/VivoWalkmanMetadataBridge.kt android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt
+          git apply --verbose /tmp/vivo-walkman.patch
+          tar -xzf /tmp/widgets_overlay_pkg.tar.gz -C android/app/src/main
+          test -f android/app/src/main/kotlin/com/lladlam/melox/platform/widget/WidgetRenderer.kt
+
+      - name: Keep support.service and allow legacy MediaBrowserCompat in onGetSession
+        run: |
+          python3 - <<'EOF'
+          p = 'android/app/src/main/kotlin/com/lladlam/melox/playback/MeloXPlaybackService.kt'
+          s = open(p, encoding='utf-8').read()
+          old = "pkg == packageName ||\n                isSystemMediaController ||\n                isVivoSystem ||\n                uid in 1000 until 2000"
+          new = "pkg == packageName ||\n                isSystemMediaController ||\n                isVivoSystem ||\n                pkg == MediaSession.ControllerInfo.LEGACY_CONTROLLER_PACKAGE_NAME ||\n                uid in 1000 until 2000"
+          n = s.count(old)
+          assert n == 1, f'onGetSession allowed block count={n}'
+          s = s.replace(old, new, 1)
+          open(p, 'w', encoding='utf-8').write(s)
+          m = open('android/app/src/main/AndroidManifest.xml', encoding='utf-8').read()
+          assert 'com.vivo.musicwidgetmix.support.service' in m, 'support.service missing from manifest'
+          print('Patched onGetSession for legacy controller and verified support.service')
+          EOF
+
+      - name: Install fixed keystore and add ProGuard keeps
+        run: |
+          base64 -d /tmp/walkman-keystore.b64 > /tmp/walkman.keystore
+          cat >> android/app/proguard-rules.pro <<'EOF_PRO'
+          -keep class com.lladlam.melox.platform.widget.** { *; }
+          -keep class com.lladlam.melox.platform.vivo.** { *; }
+          EOF_PRO
+          test -s /tmp/walkman.keystore
+          echo "Fixed keystore ready and ProGuard keeps added"
+
+      - name: Build release APK
+        run: |
+          chmod +x android/gradlew
+          cd android
+          JFLAGS="-Dorg.gradle.internal.http.connectionTimeout=120000 -Dorg.gradle.internal.http.socketTimeout=120000"
+          RELARGS="-PmeloxReleaseIdSuffix=.dev -PmeloxReleaseStoreFile=/tmp/walkman.keystore -PmeloxReleaseStorePassword=android -PmeloxReleaseKeyAlias=androiddebugkey -PmeloxReleaseKeyPassword=android"
+          ./gradlew :app:assembleRelease --no-daemon --max-workers=4 --stacktrace $RELARGS $JFLAGS 2>&1 | tee /tmp/build_log.txt
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            echo "First attempt failed rc=$rc, retrying once after 20s (auto-recover network blips)" | tee -a /tmp/build_log.txt
+            sleep 20
+            ./gradlew :app:assembleRelease --no-daemon --max-workers=4 --stacktrace $RELARGS $JFLAGS 2>&1 | tee -a /tmp/build_log.txt
+            rc=${PIPESTATUS[0]}
+          fi
+          exit $rc
+
+      - name: Upload build log on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp /tmp/build_log.txt /tmp/build_log_walkman.txt || echo "no build log" > /tmp/build_log_walkman.txt
+          gh release view walkman-logs --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1 \
+            || gh release create walkman-logs --repo "${GITHUB_REPOSITORY}" --prerelease --target walkman --title "Walkman build logs" --notes "CI logs"
+          gh release upload walkman-logs /tmp/build_log_walkman.txt --clobber --repo "${GITHUB_REPOSITORY}"
+
+      - name: Publish walkman release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APKSIGNER=$(find "${ANDROID_HOME:-/opt/android-sdk}" -name apksigner -type f 2>/dev/null | head -1)
+          echo "Using apksigner: $APKSIGNER"
+          APK="android/app/build/outputs/apk/release/app-arm64-v8a-release.apk"
+          if [ ! -f "$APK" ]; then APK=$(find android/app/build/outputs/apk/release -name "*arm64-v8a*.apk" | head -1); fi
+          echo "Release APK: $APK"
+          test -n "$APK" && test -f "$APK"
+          "$APKSIGNER" verify --print-certs "$APK" | tee /tmp/cert_info.txt
+          grep -i "270922b0831853ccac40da114147c40d93b6056ac6fc448501a0f7024ef8cdd3" /tmp/cert_info.txt
+          cp "$APK" /tmp/MeloX-walkman-arm64-v8a.apk
+          gh release view walkman-latest --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1 \
+            || gh release create walkman-latest --repo "${GITHUB_REPOSITORY}" \
+                 --prerelease --target walkman --title "Atomic Walkman build" \
+                 --notes "Clean MeloX 0.8.1 + vivo Atomic Walkman support_event fix (no USB mods)."
+          gh release upload walkman-latest \
+            /tmp/MeloX-walkman-arm64-v8a.apk \
+            --clobber --repo "${GITHUB_REPOSITORY}"
+
+      - name: Upload release APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: MeloX-walkman-release
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
