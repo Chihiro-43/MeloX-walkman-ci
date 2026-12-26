@@ -38,7 +38,7 @@ jobs:
 
       - name: Reset tree to upstream 0.8.1 and apply walkman patch
         run: |
-          cp patches/vivo-walkman.patch /tmp/vivo-walkman.patch
+          base64 -d patches/vivo-walkman.patch.b64 | gunzip > /tmp/vivo-walkman.patch
           cp patches/walkman-heart.patch /tmp/walkman-heart.patch
           cp android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt /tmp/VivoWalkmanMetadataBridge.kt
           cp signing/walkman-keystore.b64 /tmp/walkman-keystore.b64
