@@ -43,7 +43,7 @@ jobs:
           cp android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt /tmp/VivoWalkmanMetadataBridge.kt
           cp signing/walkman-keystore.b64 /tmp/walkman-keystore.b64
           cat b64shards/part_*.txt | base64 -d > /tmp/widgets_overlay_pkg.tar.gz
-          base64 -d icon_overlay_pkg.b64 > /tmp/icon_overlay_pkg.tar.gz
+          cat icon_b64/a.txt icon_b64/b.txt | base64 -d > /tmp/icon_overlay_pkg.tar.gz
           curl -fsSL "https://codeload.github.com/MeloX-Third/MeloX-Android/tar.gz/refs/tags/0.8.1" -o /tmp/upstream_081.tar.gz
           find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
           tar -xzf /tmp/upstream_081.tar.gz --strip-components=1 -C .
@@ -54,7 +54,7 @@ jobs:
           tar -xzf /tmp/icon_overlay_pkg.tar.gz -C android/app/src/main
           rm -f android/app/src/main/res/drawable/ic_splash.xml
           test -f android/app/src/main/kotlin/com/lladlam/melox/platform/widget/WidgetRenderer.kt
-          grep -q "E60012" android/app/src/main/res/values/ic_launcher_background.xml
+          grep -q "D1000F" android/app/src/main/res/values/ic_launcher_background.xml
           test -f android/app/src/main/res/drawable-nodpi/ic_splash.png
 
       - name: Keep support.service and allow legacy MediaBrowserCompat in onGetSession
