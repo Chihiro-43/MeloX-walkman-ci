@@ -41,7 +41,6 @@ jobs:
           base64 -d patches/vivo-walkman.patch.b64 | gunzip > /tmp/vivo-walkman.patch
           cp patches/walkman-heart.patch /tmp/walkman-heart.patch
           cp android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt /tmp/VivoWalkmanMetadataBridge.kt
-          cp android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/WalkmanDiagnostics.kt /tmp/WalkmanDiagnostics.kt
           cp signing/walkman-keystore.b64 /tmp/walkman-keystore.b64
           cat b64shards/part_*.txt | base64 -d > /tmp/widgets_overlay_pkg.tar.gz
           base64 -d icon_b64/a.txt > /tmp/icon_overlay_pkg.tar.gz
@@ -49,7 +48,6 @@ jobs:
           find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
           tar -xzf /tmp/upstream_081.tar.gz --strip-components=1 -C .
           cp /tmp/VivoWalkmanMetadataBridge.kt android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt
-          cp /tmp/WalkmanDiagnostics.kt android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/WalkmanDiagnostics.kt
           git apply --verbose /tmp/vivo-walkman.patch
           git apply --verbose /tmp/walkman-heart.patch
           tar -xzf /tmp/widgets_overlay_pkg.tar.gz -C android/app/src/main
@@ -75,92 +73,41 @@ jobs:
           print('Patched onGetSession for legacy controller and verified support.service')
           EOF
 
-      - name: Inject pause diagnostics (walkman_diag.log)
+      - name: Fix vivo screen-off synthetic MEDIA_PAUSE key
         run: |
           python3 - <<'EOF'
-          import sys
-
           p = 'android/app/src/main/kotlin/com/lladlam/melox/playback/MeloXPlaybackService.kt'
           s = open(p, encoding='utf-8').read()
 
-
-          def replace_once(old, new, label):
-              global s
-              n = s.count(old)
-              assert n == 1, f'{label}: anchor count={n}'
-              s = s.replace(old, new, 1)
-
-
-          DQ = 'com.lladlam.melox.platform.vivo.WalkmanDiagnostics'
-
-          # 1. service create marker
-          replace_once(
-              "    override fun onCreate() {\n        super.onCreate()\n",
-              "    override fun onCreate() {\n        super.onCreate()\n        " + DQ + ".log(\n            this,\n            \"service_create sdk=${android.os.Build.VERSION.SDK_INT} model=${android.os.Build.MODEL}\",\n        )\n",
-              "onCreate",
-          )
-
-          # 2. screen off
-          replace_once(
-              "                Intent.ACTION_SCREEN_OFF -> {\n                    screenInteractive = false\n",
-              "                Intent.ACTION_SCREEN_OFF -> {\n                    screenInteractive = false\n                    " + DQ + ".log(\n                        this@MeloXPlaybackService,\n                        \"screen_off playWhenReady=${player?.playWhenReady} isPlaying=${player?.isPlaying} state=${player?.playbackState}\",\n                    )\n",
-              "screenOff",
-          )
-
-          # 3. screen on
-          replace_once(
-              "                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {\n                    val wasOff = !screenInteractive\n                    screenInteractive = true\n",
-              "                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {\n                    val wasOff = !screenInteractive\n                    screenInteractive = true\n                    " + DQ + ".log(\n                        this@MeloXPlaybackService,\n                        \"screen_on action=${intent?.action} wasOff=$wasOff playWhenReady=${player?.playWhenReady} isPlaying=${player?.isPlaying}\",\n                    )\n",
-              "screenOn",
-          )
-
-          # 4. controller connect
-          replace_once(
-              "            VivoWalkmanMetadataBridge.onControllerConnected(controller.packageName)\n",
-              "            VivoWalkmanMetadataBridge.onControllerConnected(controller.packageName)\n            " + DQ + ".log(\n                this@MeloXPlaybackService,\n                \"controller_connect pkg=${controller.packageName} uid=${controller.uid} trusted=${controller.isTrusted}\",\n            )\n",
-              "onConnect",
-          )
-
-          # 5. controller transport command (pause/play/stop...) with controller identity
-          replace_once(
-              "            playerCommand: Int,\n        ): Int {\n            if (com.lladlam.melox.dlna.DlnaSession.active) {\n",
-              "            playerCommand: Int,\n        ): Int {\n            " + DQ + ".log(\n                this@MeloXPlaybackService,\n                \"player_command cmd=${" + DQ + ".cmdName(playerCommand)} pkg=${controller.packageName} uid=${controller.uid} trusted=${controller.isTrusted} playWhenReady=${session.player.playWhenReady} isPlaying=${session.player.isPlaying} state=${session.player.playbackState}\",\n            )\n            if (com.lladlam.melox.dlna.DlnaSession.active) {\n",
-              "onPlayerCommandRequest",
-          )
-
-          # 6. media button event (system / bluetooth / voice media key) with attributed controller
           old_custom = "        /**\n         * Handles favorite custom commands coming from external controllers.\n"
-          media_btn = (
+          n = s.count(old_custom)
+          assert n == 1, f'custom anchor count={n}'
+
+          guard = (
               "        override fun onMediaButtonEvent(\n"
               "            session: MediaSession,\n"
               "            controllerInfo: MediaSession.ControllerInfo,\n"
               "            intent: Intent,\n"
               "        ): Boolean {\n"
-              "            " + DQ + ".log(\n"
-              "                this@MeloXPlaybackService,\n"
-              "                \"media_button action=${intent.action} pkg=${controllerInfo.packageName} uid=${controllerInfo.uid} keyEvent=${intent.extras?.get(Intent.EXTRA_KEY_EVENT)} playWhenReady=${session.player.playWhenReady} isPlaying=${session.player.isPlaying}\",\n"
-              "            )\n"
+              "            if (intent.action == Intent.ACTION_MEDIA_BUTTON) {\n"
+              "                val keyEvent = intent.extras?.get(Intent.EXTRA_KEY_EVENT) as? android.view.KeyEvent\n"
+              "                val isPause = keyEvent != null &&\n"
+              "                    (keyEvent.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PAUSE ||\n"
+              "                        keyEvent.keyCode == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)\n"
+              "                val synthetic = keyEvent != null &&\n"
+              "                    keyEvent.eventTime == 0L && keyEvent.downTime == 0L &&\n"
+              "                    keyEvent.deviceId == -1 && keyEvent.source == 0 &&\n"
+              "                    controllerInfo.packageName == \"android\" && controllerInfo.uid == 1000\n"
+              "                if (isPause && synthetic) {\n"
+              "                    return true\n"
+              "                }\n"
+              "            }\n"
               "            return super.onMediaButtonEvent(session, controllerInfo, intent)\n"
               "        }\n\n"
           )
-          replace_once(old_custom, media_btn + old_custom, "onMediaButtonEvent")
-
-          # 7. isPlaying changes
-          replace_once(
-              "        override fun onIsPlayingChanged(isPlaying: Boolean) {\n",
-              "        override fun onIsPlayingChanged(isPlaying: Boolean) {\n            " + DQ + ".log(\n                this@MeloXPlaybackService,\n                \"is_playing=$isPlaying playWhenReady=${player?.playWhenReady} state=${player?.playbackState} suppression=${player?.playbackSuppressionReason} pos=${player?.currentPosition}\",\n            )\n",
-              "onIsPlayingChanged",
-          )
-
-          # 8. playWhenReady changes with stack trace
-          replace_once(
-              "        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {\n",
-              "        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {\n            " + DQ + ".log(\n                this@MeloXPlaybackService,\n                \"play_when_ready=$playWhenReady reason=$reason state=${player?.playbackState} suppression=${player?.playbackSuppressionReason} stack=${" + DQ + ".stack()}\",\n            )\n",
-              "onPlayWhenReadyChanged",
-          )
-
+          s = s.replace(old_custom, guard + old_custom, 1)
           open(p, 'w', encoding='utf-8').write(s)
-          print('Walkman diagnostics injected OK')
+          print('Synthetic vivo pause media key guard injected OK')
           EOF
 
       - name: Install fixed keystore and add ProGuard keeps
