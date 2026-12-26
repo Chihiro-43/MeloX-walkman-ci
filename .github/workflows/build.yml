@@ -114,37 +114,28 @@ jobs:
           )
 
           replace_once(
-              '''            playerCommand: Int,
-        ): Int {
-            if (com.lladlam.melox.dlna.DlnaSession.active) {
-''',
-              '''            playerCommand: Int,
-        ): Int {
-            ''' + DQ + '''.log("player_command cmd=${''' + DQ + '''.cmdName(playerCommand)} pkg=${controller.packageName} uid=${controller.uid} trusted=${controller.isTrusted} pwr=${session.player.playWhenReady} playing=${session.player.isPlaying} state=${session.player.playbackState}")
-            if (''' + DQ + '''.shouldSwallowPauseCommand(playerCommand, session.player.playWhenReady, controller.packageName, controller.uid, screenInteractive)) {
-                return SessionResult.RESULT_SUCCESS
-            }
-            if (com.lladlam.melox.dlna.DlnaSession.active) {
-''',
+              '            playerCommand: Int,\n        ): Int {\n            if (com.lladlam.melox.dlna.DlnaSession.active) {\n',
+              '            playerCommand: Int,\n        ): Int {\n'
+              '            ' + DQ + '.log("player_command cmd=${' + DQ + '.cmdName(playerCommand)} pkg=${controller.packageName} uid=${controller.uid} trusted=${controller.isTrusted} pwr=${session.player.playWhenReady} playing=${session.player.isPlaying} state=${session.player.playbackState}")\n'
+              '            if (' + DQ + '.shouldSwallowPauseCommand(playerCommand, session.player.playWhenReady, controller.packageName, controller.uid, screenInteractive)) {\n'
+              '                return SessionResult.RESULT_SUCCESS\n'
+              '            }\n'
+              '            if (com.lladlam.melox.dlna.DlnaSession.active) {\n',
               'onPlayerCommandRequest',
           )
 
-          old_custom = '''        /**
-         * Handles favorite custom commands coming from external controllers.
-'''
+          old_custom = '        /**\n         * Handles favorite custom commands coming from external controllers.\n'
           media_btn = (
-              '''        override fun onMediaButtonEvent(
-            session: MediaSession,
-            controllerInfo: MediaSession.ControllerInfo,
-            intent: Intent,
-        ): Boolean {
-            if (''' + DQ + '''.shouldSwallowMediaButton(intent, controllerInfo)) {
-                return true
-            }
-            return super.onMediaButtonEvent(session, controllerInfo, intent)
-        }
-
-'''
+              '        override fun onMediaButtonEvent(\n'
+              '            session: MediaSession,\n'
+              '            controllerInfo: MediaSession.ControllerInfo,\n'
+              '            intent: Intent,\n'
+              '        ): Boolean {\n'
+              '            if (' + DQ + '.shouldSwallowMediaButton(intent, controllerInfo)) {\n'
+              '                return true\n'
+              '            }\n'
+              '            return super.onMediaButtonEvent(session, controllerInfo, intent)\n'
+              '        }\n\n'
           )
           replace_once(old_custom, media_btn + old_custom, 'onMediaButtonEvent')
 
