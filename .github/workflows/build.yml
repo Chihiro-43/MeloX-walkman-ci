@@ -52,8 +52,10 @@ jobs:
           git apply --verbose /tmp/walkman-heart.patch
           tar -xzf /tmp/widgets_overlay_pkg.tar.gz -C android/app/src/main
           tar -xzf /tmp/icon_overlay_pkg.tar.gz -C android/app/src/main
+          rm -f android/app/src/main/res/drawable/ic_splash.xml
           test -f android/app/src/main/kotlin/com/lladlam/melox/platform/widget/WidgetRenderer.kt
-          grep -q "FF0100" android/app/src/main/res/values/ic_launcher_background.xml
+          grep -q "E60012" android/app/src/main/res/values/ic_launcher_background.xml
+          test -f android/app/src/main/res/drawable-nodpi/ic_splash.png
 
       - name: Keep support.service and allow legacy MediaBrowserCompat in onGetSession
         run: |
