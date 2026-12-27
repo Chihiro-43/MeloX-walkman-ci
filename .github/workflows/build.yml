@@ -97,13 +97,13 @@ jobs:
 
           replace_once(
               '                Intent.ACTION_SCREEN_OFF -> {\n                    screenInteractive = false\n',
-              '                Intent.ACTION_SCREEN_OFF -> {\n                    screenInteractive = false\n                    ' + DQ + '.markScreenOff()\n                    ' + DQ + '.log("screen_off pwr=${player?.playWhenReady} playing=${player?.isPlaying} state=${player?.playbackState}")\n',
+              '                Intent.ACTION_SCREEN_OFF -> {\n                    screenInteractive = false\n                    player?.setHandleAudioBecomingNoisy(false)\n                    incomingPlayer?.setHandleAudioBecomingNoisy(false)\n                    ' + DQ + '.markScreenOff()\n                    ' + DQ + '.log("screen_off pwr=${player?.playWhenReady} playing=${player?.isPlaying} state=${player?.playbackState}")\n',
               'screenOff',
           )
 
           replace_once(
               '                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {\n                    val wasOff = !screenInteractive\n                    screenInteractive = true\n',
-              '                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {\n                    val wasOff = !screenInteractive\n                    screenInteractive = true\n                    ' + DQ + '.markScreenOn()\n                    ' + DQ + '.log("screen_on action=${intent?.action} wasOff=$wasOff pwr=${player?.playWhenReady} playing=${player?.isPlaying}")\n',
+              '                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {\n                    val wasOff = !screenInteractive\n                    screenInteractive = true\n                    if (wasOff) {\n                        player?.setHandleAudioBecomingNoisy(shouldManageAudioFocus())\n                    }\n                    ' + DQ + '.markScreenOn()\n                    ' + DQ + '.log("screen_on action=${intent?.action} wasOff=$wasOff pwr=${player?.playWhenReady} playing=${player?.isPlaying}")\n',
               'screenOn',
           )
 
@@ -149,6 +149,22 @@ jobs:
               '        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {\n',
               '        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {\n            ' + DQ + '.log("play_when_ready=$playWhenReady reason=$reason state=${player?.playbackState} suppression=${player?.playbackSuppressionReason} stack=${' + DQ + '.stack()}")\n',
               'onPlayWhenReadyChanged',
+          )
+
+          replace_once(
+              '                setHandleAudioBecomingNoisy(managesAudioFocus)\n',
+              '                setHandleAudioBecomingNoisy(managesAudioFocus && screenInteractive)\n',
+              'noisyBuilder',
+          )
+          replace_once(
+              '        active.setHandleAudioBecomingNoisy(managesAudioFocus)\n',
+              '        active.setHandleAudioBecomingNoisy(managesAudioFocus && screenInteractive)\n',
+              'noisyFocusPolicy',
+          )
+          replace_once(
+              '        incoming.setHandleAudioBecomingNoisy(managesAudioFocus)\n',
+              '        incoming.setHandleAudioBecomingNoisy(managesAudioFocus && screenInteractive)\n',
+              'noisyAutoMix',
           )
 
           open(p, 'w', encoding='utf-8').write(s)

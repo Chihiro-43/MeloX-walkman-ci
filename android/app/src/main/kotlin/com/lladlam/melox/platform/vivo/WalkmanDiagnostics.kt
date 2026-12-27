@@ -1,8 +1,11 @@
 package com.lladlam.melox.platform.vivo
 
+import android.content.BroadcastReceiver
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -24,6 +27,23 @@ object WalkmanDiagnostics {
 
     fun init(context: Context) {
         appContext = context.applicationContext
+        runCatching {
+            val app = context.applicationContext
+            val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(c: Context?, intent: Intent?) {
+                    val am = c?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                    val outs = am?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                        ?.joinToString(",") { "${it.type}:${it.productName}" }
+                    log("audio_noisy_broadcast action=${intent?.action} outputs=$outs")
+                }
+            }
+            if (Build.VERSION.SDK_INT >= 33) {
+                app.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                app.registerReceiver(receiver, filter)
+            }
+        }
     }
 
     fun markScreenOff() {
