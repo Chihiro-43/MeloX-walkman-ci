@@ -171,6 +171,101 @@ jobs:
           print('Sleep-pause guard and diagnostics injected OK')
           EOF
 
+      - name: Auto-start status bar lyrics on app open and playback
+        run: |
+          python3 - <<'EOF'
+          import os
+          dest = 'android/app/src/main/kotlin/com/lladlam/melox/platform/floating/StatusBarLyricsAutoStart.kt'
+          content = '''package com.lladlam.melox.platform.floating
+
+          import android.content.Context
+          import android.content.Intent
+          import android.os.Build
+          import android.os.SystemClock
+          import android.provider.Settings
+          import android.util.Log
+          import androidx.core.content.ContextCompat
+          import com.lladlam.melox.ui.settings.MeloXSettingsPreferences
+
+          /**
+           * Keeps the status-bar lyrics foreground service alive across app updates and
+           * process restarts whenever the user enabled the feature.
+           */
+          object StatusBarLyricsAutoStart {
+              private const val TAG = "StatusBarLyricsAutoStart"
+              @Volatile private var lastAttemptAtMs = 0L
+
+              fun ensureStarted(context: Context) {
+                  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+                  if (!MeloXSettingsPreferences.boolean(context, "status_bar_lyrics_enabled", false)) return
+                  if (!Settings.canDrawOverlays(context)) return
+                  if (MeloXStatusBarLyricsService.isRunning) return
+                  val now = SystemClock.elapsedRealtime()
+                  if (now - lastAttemptAtMs < 1500L) return
+                  lastAttemptAtMs = now
+                  runCatching {
+                      ContextCompat.startForegroundService(
+                          context,
+                          Intent(context, MeloXStatusBarLyricsService::class.java),
+                      )
+                  }.onFailure {
+                      Log.w(TAG, "start failed: ${it.javaClass.simpleName}: ${it.message}")
+                  }
+              }
+          }
+          '''
+          os.makedirs(os.path.dirname(dest), exist_ok=True)
+          open(dest, 'w', encoding='utf-8').write(content)
+
+          def replace_once(text, old, new, label):
+              n = text.count(old)
+              assert n == 1, f'{label}: anchor count={n}'
+              return text.replace(old, new, 1)
+
+          p = 'android/app/src/main/kotlin/com/lladlam/melox/platform/floating/MeloXStatusBarLyricsService.kt'
+          s = open(p, encoding='utf-8').read()
+          s = replace_once(
+              s,
+              '    companion object {\n        const val CHANNEL_ID = "melox_status_bar_lyrics"\n',
+              '    companion object {\n        var isRunning: Boolean = false\n        const val CHANNEL_ID = "melox_status_bar_lyrics"\n',
+              'isRunning declaration',
+          )
+          s = replace_once(
+              s,
+              '        startForeground(NOTIFICATION_ID, buildNotification())\n        createOverlay()\n',
+              '        startForeground(NOTIFICATION_ID, buildNotification())\n        createOverlay()\n        isRunning = true\n',
+              'isRunning true',
+          )
+          s = replace_once(
+              s,
+              '        scope.cancel()\n        super.onDestroy()\n',
+              '        scope.cancel()\n        isRunning = false\n        super.onDestroy()\n',
+              'isRunning false',
+          )
+          open(p, 'w', encoding='utf-8').write(s)
+
+          p = 'android/app/src/main/kotlin/com/lladlam/melox/MainActivity.kt'
+          s = open(p, encoding='utf-8').read()
+          s = replace_once(
+              s,
+              '        MeloXSettingsPreferences.initializeCritical(this)\n',
+              '        MeloXSettingsPreferences.initializeCritical(this)\n        com.lladlam.melox.platform.floating.StatusBarLyricsAutoStart.ensureStarted(this)\n',
+              'MainActivity hook',
+          )
+          open(p, 'w', encoding='utf-8').write(s)
+
+          p = 'android/app/src/main/kotlin/com/lladlam/melox/playback/MeloXPlaybackService.kt'
+          s = open(p, encoding='utf-8').read()
+          s = replace_once(
+              s,
+              '        override fun onIsPlayingChanged(isPlaying: Boolean) {\n',
+              '        override fun onIsPlayingChanged(isPlaying: Boolean) {\n            if (isPlaying) com.lladlam.melox.platform.floating.StatusBarLyricsAutoStart.ensureStarted(this@MeloXPlaybackService)\n',
+              'PlaybackService hook',
+          )
+          open(p, 'w', encoding='utf-8').write(s)
+          print('Status-bar lyrics auto-start injected OK')
+          EOF
+
       - name: Install fixed keystore and add ProGuard keeps
         run: |
           base64 -d /tmp/walkman-keystore.b64 > /tmp/walkman.keystore
