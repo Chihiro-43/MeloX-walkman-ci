@@ -517,9 +517,15 @@ jobs:
             || gh release create walkman-latest --repo "${GITHUB_REPOSITORY}" \
                  --prerelease --target walkman --title "Atomic Walkman build" \
                  --notes "Clean MeloX 0.8.1 + vivo Atomic Walkman support_event fix (no USB mods)."
-          gh release upload walkman-latest \
+          timeout 120 gh release upload walkman-latest \
             /tmp/MeloX-walkman-arm64-v8a.apk \
-            --clobber --repo "${GITHUB_REPOSITORY}"
+            --clobber --repo "${GITHUB_REPOSITORY}" || {
+            echo "first upload failed or timed out; retrying with a unique asset name"
+            cp /tmp/MeloX-walkman-arm64-v8a.apk /tmp/MeloX-walkman-arm64-v8a-v27.apk
+            timeout 180 gh release upload walkman-latest \
+              /tmp/MeloX-walkman-arm64-v8a-v27.apk \
+              --repo "${GITHUB_REPOSITORY}"
+          }
 
       - name: Upload release APKs
         uses: actions/upload-artifact@v4
