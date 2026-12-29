@@ -266,6 +266,204 @@ jobs:
           print('Status-bar lyrics auto-start injected OK')
           EOF
 
+      - name: Sync Walkman heart rating and add song credits to detail page
+        run: |
+          python3 - <<'EOF'
+          def replace_once(text, old, new, label):
+              n = text.count(old)
+              assert n == 1, f'{label}: anchor count={n}'
+              return text.replace(old, new, 1)
+
+          # 1) Walkman heart: set BOTH userRating and overallRating, and re-push after write.
+          p = 'android/app/src/main/kotlin/com/lladlam/melox/platform/vivo/VivoWalkmanMetadataBridge.kt'
+          s = open(p, encoding='utf-8').read()
+          s = replace_once(
+              s,
+              '        return base.buildUpon()\n            .setOverallRating(HeartRating(liked))\n            .setExtras(extras)\n            .build()\n',
+              '        return base.buildUpon()\n            .setUserRating(HeartRating(liked))\n            .setOverallRating(HeartRating(liked))\n            .setExtras(extras)\n            .build()\n',
+              'heart userRating',
+          )
+          old_heart = (
+              '            val ok = writeFavoriteState(appCtx, item, identity, target)\n'
+              '            if (!ok) {\n'
+              '                // Revert if the write failed and did not enter the offline queue.\n'
+              '                likedByKey[key] = curLiked\n'
+              '                updateNeteaseCacheOptimistic(identity, curLiked)\n'
+              '                notifyMetadataChanged()\n'
+              '                runCatching { onFavoriteStateChanged?.invoke() }\n'
+              '            }\n'
+          )
+          new_heart = (
+              '            val ok = writeFavoriteState(appCtx, item, identity, target)\n'
+              '            if (!ok) {\n'
+              '                // Revert if the write failed and did not enter the offline queue.\n'
+              '                likedByKey[key] = curLiked\n'
+              '                updateNeteaseCacheOptimistic(identity, curLiked)\n'
+              '                notifyMetadataChanged()\n'
+              '                runCatching { onFavoriteStateChanged?.invoke() }\n'
+              '            } else {\n'
+              '                // Re-push the confirmed state; vivo sometimes misses the first metadata bump.\n'
+              '                notifyMetadataChanged()\n'
+              '                runCatching { onFavoriteStateChanged?.invoke() }\n'
+              '                handler.postDelayed({\n'
+              '                    val cur = playerRef?.get()?.currentMediaItem\n'
+              '                    val curId = cur?.let { PlaybackTrackIdentity.fromMediaItem(it) }\n'
+              '                    if (curId != null && idKey(curId) == key && likedByKey[key] == target) {\n'
+              '                        notifyMetadataChanged()\n'
+              '                    }\n'
+              '                }, 500L)\n'
+              '            }\n'
+          )
+          s = replace_once(s, old_heart, new_heart, 'heart confirm repush')
+          open(p, 'w', encoding='utf-8').write(s)
+
+          # 2) Netease song credits parsed from lyric metadata headers.
+          p = 'android/app/src/main/kotlin/com/lladlam/melox/core/network/NeteaseSearchClient.kt'
+          s = open(p, encoding='utf-8').read()
+          credits_block = (
+              '    suspend fun songCredits(songId: Long): Map<String, String> = withContext(Dispatchers.IO) {\n'
+              '        require(songId > 0L) { "歌曲 ID 无效" }\n'
+              '        val fromEapi = runCatching {\n'
+              '            val response = eapi(\n'
+              '                uri = "/api/song/lyric/v1",\n'
+              '                data = JSONObject()\n'
+              '                    .put("id", songId)\n'
+              '                    .put("cp", false)\n'
+              '                    .put("tv", 0)\n'
+              '                    .put("lv", 0)\n'
+              '                    .put("rv", 0)\n'
+              '                    .put("kv", 0)\n'
+              '                    .put("yv", 0)\n'
+              '                    .put("ytv", 0)\n'
+              '                    .put("yrv", 0),\n'
+              '            )\n'
+              '            response.optJSONObject("lrc")?.optString("lyric").orEmpty().ifBlank {\n'
+              '                response.optJSONObject("yrc")?.optString("lyric").orEmpty()\n'
+              '            }\n'
+              '        }.getOrDefault("")\n'
+              '        val raw = fromEapi.ifBlank {\n'
+              '            runCatching {\n'
+              '                val url = okhttp3.HttpUrl.Builder()\n'
+              '                    .scheme("https")\n'
+              '                    .host("music.163.com")\n'
+              '                    .addPathSegments("api/song/lyric/v1")\n'
+              '                    .addQueryParameter("id", songId.toString())\n'
+              '                    .addQueryParameter("lv", "-1")\n'
+              '                    .addQueryParameter("kv", "-1")\n'
+              '                    .addQueryParameter("tv", "-1")\n'
+              '                    .addQueryParameter("rv", "-1")\n'
+              '                    .addQueryParameter("yv", "-1")\n'
+              '                    .build()\n'
+              '                val request = Request.Builder().url(url)\n'
+              '                    .header("User-Agent", "Mozilla/5.0")\n'
+              '                    .header("Referer", "https://music.163.com/")\n'
+              '                    .build()\n'
+              '                httpClient.newCall(request).execute().use { response ->\n'
+              '                    if (!response.isSuccessful) throw IOException("网易云词曲信息请求失败：HTTP ${response.code}")\n'
+              '                    val body = JSONObject(response.body.string())\n'
+              '                    body.optJSONObject("lrc")?.optString("lyric").orEmpty().ifBlank {\n'
+              '                        body.optJSONObject("yrc")?.optString("lyric").orEmpty()\n'
+              '                    }\n'
+              '                }\n'
+              '            }.getOrDefault("")\n'
+              '        }\n'
+              '        parseNeteaseSongCredits(raw)\n'
+              '    }\n\n'
+              '    private fun parseNeteaseSongCredits(raw: String): Map<String, String> {\n'
+              '        val result = linkedMapOf<String, String>()\n'
+              '        val wanted = setOf("作词", "作曲", "编曲", "制作人")\n'
+              '        for (line in raw.lineSequence()) {\n'
+              '            val trimmed = line.trim()\n'
+              '            if (!trimmed.startsWith("{")) continue\n'
+              '            val obj = runCatching { JSONObject(trimmed) }.getOrNull() ?: continue\n'
+              '            val cells = obj.optJSONArray("c") ?: continue\n'
+              '            val text = buildString {\n'
+              '                for (i in 0 until cells.length()) {\n'
+              '                    append(cells.optJSONObject(i)?.optString("tx").orEmpty())\n'
+              '                }\n'
+              '            }.trim()\n'
+              '            if (text.isEmpty()) continue\n'
+              '            val colon = text.indexOf("：").takeIf { it >= 0 } ?: text.indexOf(":")\n'
+              '            if (colon <= 0) continue\n'
+              '            val label = text.substring(0, colon).trim()\n'
+              '            val value = text.substring(colon + 1).trim()\n'
+              '            if (label in wanted && value.isNotBlank() && !result.containsKey(label)) {\n'
+              '                result[label] = value\n'
+              '            }\n'
+              '        }\n'
+              '        return result\n'
+              '    }\n\n'
+          )
+          s = replace_once(
+              s,
+              '    private fun parseLyrics(response: JSONObject): LyricsDocument {\n',
+              credits_block + '    private fun parseLyrics(response: JSONObject): LyricsDocument {\n',
+              'songCredits method',
+          )
+          open(p, 'w', encoding='utf-8').write(s)
+
+          # 3) Song detail page: fetch credits asynchronously and render rows.
+          p = 'android/app/src/main/kotlin/com/lladlam/melox/ui/song/MeloXSongDetailActivity.kt'
+          s = open(p, encoding='utf-8').read()
+          s = replace_once(
+              s,
+              'class MeloXSongDetailActivity : ComponentActivity() {\n',
+              'private val detailCreditCache = java.util.concurrent.ConcurrentHashMap<Long, Map<String, String>>()\n\n'
+              'class MeloXSongDetailActivity : ComponentActivity() {\n',
+              'detail cache',
+          )
+          s = replace_once(
+              s,
+              '    var error by remember(song.id) { mutableStateOf<String?>(null) }\n',
+              '    var error by remember(song.id) { mutableStateOf<String?>(null) }\n'
+              '    var credits by remember(song.id) { mutableStateOf<Map<String, String>>(emptyMap()) }\n',
+              'credits state',
+          )
+          credits_effect = (
+              '    LaunchedEffect(song.id) {\n'
+              '        val neteaseId = neteaseWikiSongId(song) ?: return@LaunchedEffect\n'
+              '        detailCreditCache[neteaseId]?.let {\n'
+              '            credits = it\n'
+              '            return@LaunchedEffect\n'
+              '        }\n'
+              '        runCatching {\n'
+              '            withContext(Dispatchers.IO) {\n'
+              '                com.lladlam.melox.core.network.NeteaseSearchClient(\n'
+              '                    cookieProvider = { NeteaseSessionStore.readCookie(app) },\n'
+              '                ).songCredits(neteaseId)\n'
+              '            }\n'
+              '        }.onSuccess {\n'
+              '            if (it.isNotEmpty()) {\n'
+              '                detailCreditCache[neteaseId] = it\n'
+              '                credits = it\n'
+              '            }\n'
+              '        }\n'
+              '    }\n\n'
+          )
+          s = replace_once(s, '    MeloXPinnedListPage(\n', credits_effect + '    MeloXPinnedListPage(\n', 'credits effect')
+          s = replace_once(
+              s,
+              '                if (song.durationMs > 0L) {\n'
+              '                    InformationRow(\n'
+              '                        stringResource(R.string.song_detail_duration),\n'
+              '                        formatDuration(song.durationMs),\n'
+              '                    )\n'
+              '                }\n',
+              '                if (song.durationMs > 0L) {\n'
+              '                    InformationRow(\n'
+              '                        stringResource(R.string.song_detail_duration),\n'
+              '                        formatDuration(song.durationMs),\n'
+              '                    )\n'
+              '                }\n'
+              '                credits.forEach { (label, value) ->\n'
+              '                    InformationRow(label, value)\n'
+              '                }\n',
+              'credits rows',
+          )
+          open(p, 'w', encoding='utf-8').write(s)
+          print('Walkman heart metadata + song detail credits injected OK')
+          EOF
+
       - name: Install fixed keystore and add ProGuard keeps
         run: |
           base64 -d /tmp/walkman-keystore.b64 > /tmp/walkman.keystore
